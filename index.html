@@ -182,8 +182,9 @@ button.danger{color:#b42318}
 .box.sel{border-color:var(--accent);background:rgba(239,163,0,.2)}
 .box.sel b{background:var(--accent);color:#1d1400}
 .box.draft{border-style:dashed}
+.box.rep{border-style:dashed;background:rgba(29,74,115,.05)}
 .ed-seq{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;min-height:52px;align-items:center}
-.ed-seq button{min-width:52px;font-family:var(--font-num);font-size:18px;white-space:nowrap}
+.ed-seq button{flex:0 0 auto;min-width:52px;font-family:var(--font-num);font-size:18px;white-space:nowrap}
 .ed-seq button.rep{border:2px dashed var(--muted)}
 .ed-seq button[aria-pressed="true"]{background:var(--accent);color:#1d1400}
 .ed-seq .none{color:var(--muted)}
@@ -280,8 +281,10 @@ button.danger{color:#b42318}
     </div>
     <button id="edZoomOut" aria-label="縮小">－</button>
     <button id="edZoomIn" aria-label="放大">＋</button>
+    <button id="edAuto" class="primary">自動找小節</button>
     <button id="edRepPrev">重複上一小節</button>
     <span class="grp">照第 <input type="number" id="edRepN" min="1" value="1"> 小節 <button id="edRepAdd">加入反覆</button></span>
+    <button id="edFlip">切換反覆</button>
     <button id="edDel">刪除選取</button>
   </div>
   <div class="ed-hint" id="edHint">先加入譜面，再用手指在譜上把每一小節依序框起來。框錯了點下方的編號選取，再按「刪除選取」。</div>
@@ -1227,6 +1230,7 @@ async function pdfToPages(file){
   return out;
 }
 async function addFiles(files){
+  const before = ED.pages.length;
   try {
     for (const f of files) {
       busy('正在讀取 ' + f.name + '…');
@@ -1235,7 +1239,19 @@ async function addFiles(files){
     }
     ED.cur = ED.pages.length - 1;
   } catch(e) { toast(e.message || '讀取失敗'); }
+  for (let i = before; i < ED.pages.length; i++) {
+    busy('正在轉正第 ' + (i + 1) + ' 頁…');
+    await new Promise(r => setTimeout(r, 20));
+    try {
+      const p = ED.pages[i], c = document.createElement('canvas'); c.width = p.w; c.height = p.h;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h); g.drawImage(p.img, 0, 0);
+      const r = deskew(c);
+      if (r !== c) ED.pages[i] = await pageFromBlob(await new Promise(res => r.toBlob(res, 'image/jpeg', 0.92)));
+    } catch(e) {}
+  }
   busy(); edRender();
+  const fresh = []; for (let i = before; i < ED.pages.length; i++) fresh.push(i);
+  if (fresh.length) { ED.cur = before; edRender(); await autoPages(fresh); }
 }
 function seqLabel(i){ const it = ED.seq[i]; return it.type === 'rep' ? (i + 1) + '＝' + it.of : String(i + 1); }
 function edRender(){
@@ -1252,11 +1268,13 @@ function edRender(){
   if (p) { if (img.src !== p.url) img.src = p.url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
   const bx = $('#edBoxes'); bx.innerHTML = '';
   if (p) ED.seq.forEach((it, i) => {
-    if (it.type !== 'box' || it.page !== ED.cur) return;
-    const d = document.createElement('div'); d.className = 'box' + (i === ED.sel ? ' sel' : '');
-    d.style.left = (it.x / p.w * 100) + '%'; d.style.top = (it.y / p.h * 100) + '%';
-    d.style.width = (it.w / p.w * 100) + '%'; d.style.height = (it.h / p.h * 100) + '%';
-    d.innerHTML = '<b>' + (i + 1) + '</b>'; bx.appendChild(d);
+    const isRep = it.type === 'rep';
+    const g = isRep ? it.at : it;
+    if (!g || g.page !== ED.cur) return;
+    const d = document.createElement('div'); d.className = 'box' + (isRep ? ' rep' : '') + (i === ED.sel ? ' sel' : '');
+    d.style.left = (g.x / p.w * 100) + '%'; d.style.top = (g.y / p.h * 100) + '%';
+    d.style.width = (g.w / p.w * 100) + '%'; d.style.height = (g.h / p.h * 100) + '%';
+    d.innerHTML = '<b>' + seqLabel(i) + '</b>'; bx.appendChild(d);
   });
   const sq = $('#edSeq'); sq.innerHTML = '';
   if (!ED.seq.length) sq.innerHTML = '<span class="none">框好的小節會依序列在這裡</span>';
@@ -1271,8 +1289,8 @@ function edRender(){
   $$('#edMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.edmode === ED.mode));
   $('#edStage').classList.toggle('draw', ED.mode === 'draw');
   $('#edHint').textContent = !ED.pages.length ? '先按「＋ 加入譜面」，拍照或選 PDF。'
-    : ED.sel >= 0 ? '已選取第 ' + (ED.sel + 1) + ' 格。接著框的小節會插在它後面；按「刪除選取」可以刪掉它。'
-    : '用手指在譜上依序把每一小節框起來（從小節線框到小節線）。遇到反覆記號，按「重複上一小節」或「照第幾小節」加入。';
+    : ED.sel >= 0 ? '已選取第 ' + (ED.sel + 1) + ' 格（黃色）。「切換反覆」可以在「一般小節」和「照上一小節打」之間切換；「刪除選取」刪掉它。再點一次取消選取。'
+    : '小節已自動框好時，請從頭檢查一遍：點一下框就能選取、刪除；漏掉的小節用手指框起來。反覆記號可用「重複上一小節」或「照第幾小節」補上。';
 }
 function edInsert(item){
   const at = ED.sel >= 0 ? ED.sel + 1 : ED.seq.length;
@@ -1304,7 +1322,12 @@ function edEnd(){
   if (!ED.drag) return;
   const {a, b} = ED.drag; ED.drag = null; $('#edDraft').hidden = true;
   const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y), p = ED.pages[ED.cur];
-  if (w < p.w * 0.02 || h < p.h * 0.01) return;
+  if (w < p.w * 0.02 || h < p.h * 0.01) {
+    // a tap, not a drag: select the frame under the finger
+    let hit = -1;
+    ED.seq.forEach((it, i) => { const g = it.type === 'rep' ? it.at : it; if (g && g.page === ED.cur && b.x >= g.x && b.x <= g.x + g.w && b.y >= g.y && b.y <= g.y + g.h) hit = i; });
+    ED.sel = hit === ED.sel ? -1 : hit; edRender(); return;
+  }
   edInsert({type:'box', page: ED.cur, x: Math.round(Math.min(a.x, b.x)), y: Math.round(Math.min(a.y, b.y)), w: Math.round(w), h: Math.round(h)});
 }
 $('#edStage').addEventListener('pointerup', edEnd);
@@ -1323,15 +1346,44 @@ $('#edRepAdd').addEventListener('click', () => {
   if (!(n >= 1 && n <= at)) { toast('只能照前面已經有的小節'); return; }
   edInsert({type:'rep', of: n});
 });
-$('#edDel').addEventListener('click', () => {
-  if (ED.sel < 0) { toast('先點下方的小節編號選取'); return; }
-  const gone = ED.sel + 1;
-  ED.seq.splice(ED.sel, 1);
-  ED.seq = ED.seq.filter(it => !(it.type === 'rep' && it.of === gone));
-  ED.seq.forEach(it => { if (it.type === 'rep' && it.of > gone) it.of -= 1; });
-  ED.sel = Math.min(ED.sel, ED.seq.length - 1);
+$('#edFlip').addEventListener('click', () => {
+  const i = ED.sel;
+  if (i < 0) { toast('先點一下要切換的框'); return; }
+  const it = ED.seq[i];
+  if (it.type === 'box') {
+    if (i === 0) { toast('第 1 小節前面沒有小節可以照著打'); return; }
+    if (ED.seq.some((o, j) => j > i && o.type === 'rep' && o.of === i + 1)) { toast('後面有小節照這一小節打，請先改那些小節'); return; }
+    ED.seq[i] = {type: 'rep', of: i, at: it};
+  } else {
+    if (!it.at) { toast('這個反覆小節沒有對應的位置，請刪除後用手指框選'); return; }
+    ED.seq[i] = Object.assign({}, it.at, {type: 'box'});
+  }
   edRender();
 });
+$('#edDel').addEventListener('click', () => {
+  if (ED.sel < 0) { toast('先點一下要刪的框，或點下方的編號'); return; }
+  const at = ED.sel;
+  ED.seq = renumberWithout(ED.seq, new Set([at]));
+  ED.sel = Math.min(at, ED.seq.length - 1);
+  edRender();
+});
+// remove some items; repeats that pointed at a removed measure now point at the measure before it
+function renumberWithout(seq, gone){
+  const map = {}; let n = 0;
+  seq.forEach((it, i) => { if (!gone.has(i)) map[i] = n++; });
+  const out = [];
+  seq.forEach((it, i) => {
+    if (gone.has(i)) return;
+    if (it.type !== 'rep') { out.push(it); return; }
+    let j = it.of - 1;
+    while (j >= 0 && gone.has(j)) j--;
+    if (j < 0 || map[j] === undefined || map[j] >= map[i]) { out.push(null); return; }
+    out.push(Object.assign({}, it, {of: map[j] + 1}));
+  });
+  // a repeat with nothing before it cannot stay
+  const bad = new Set(); out.forEach((it, i) => { if (!it) bad.add(i); });
+  return bad.size ? renumberWithout(out.map(it => it || {type: 'rep', of: 0}), bad) : out;
+}
 $('#edCancel').addEventListener('click', () => { $('#ed').hidden = true; });
 function cropToBlob(it){
   const p = ED.pages[it.page], pad = Math.round(p.w * 0.004);
@@ -1359,14 +1411,14 @@ $('#edSave').addEventListener('click', async () => {
   try {
     const id = ED.id, tokens = [], dims = {};
     await idbDelPrefix('images', id + '_'); await idbDelPrefix('pages', id + '_');
-    const srcOf = i => { let it = ED.seq[i], j = i; while (it.type === 'rep') { j = it.of - 1; it = ED.seq[j]; } return j + 1; };
+    const srcOf = i => { let it = ED.seq[i], j = i, guard = 0; while (it && it.type === 'rep' && guard++ < 1000) { j = it.of - 1; it = ED.seq[j]; } return (it && it.type === 'box') ? j + 1 : 0; };
     for (let i = 0; i < ED.seq.length; i++) {
       const it = ED.seq[i];
       if (it.type === 'box') {
         const c = await cropToBlob(it), key = id + '_' + pad(i + 1);
         await idbPut('images', key, c.blob); dims[key] = [c.w, c.h];
         tokens.push('I' + (i + 1));
-      } else tokens.push('R' + srcOf(i));
+      } else { const s = srcOf(i); if (s) tokens.push('R' + s); }
     }
     for (let i = 0; i < ED.pages.length; i++) await idbPut('pages', id + '_p' + i, ED.pages[i].blob);
     const old = await idbGet('songs', id).catch(() => null);
@@ -1555,13 +1607,13 @@ function deskew(canvas){
   const d = c.getContext('2d').getImageData(0, 0, w, h).data, ink = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (d[i] + d[i+1] + d[i+2] < 330) ink.push(x, y); }
   let best = 0, bestScore = -1;
-  for (let a = -4; a <= 4.001; a += 0.1) {
+  for (let a = -4; a <= 4.001; a += 0.05) {
     const t = Math.tan(a * Math.PI / 180), rows = new Float64Array(h + w);
     for (let i = 0; i < ink.length; i += 2) { const r = Math.round(ink[i+1] - ink[i] * t) + w; if (r >= 0 && r < rows.length) rows[r]++; }
     let sc = 0; for (const v of rows) sc += v * v;
     if (sc > bestScore) { bestScore = sc; best = a; }
   }
-  if (Math.abs(best) < 0.15) return canvas;
+  if (Math.abs(best) < 0.08) return canvas;
   const r = -best * Math.PI / 180, out = document.createElement('canvas');
   out.width = canvas.width; out.height = canvas.height;
   const g = out.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, out.width, out.height);
@@ -1652,6 +1704,173 @@ $('#fxApply').addEventListener('click', () => {
   }, 30);
 });
 $('#fxLight').addEventListener('click', e => { const b = e.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); });
+
+/* ---------- find measures automatically: staff lines first, then barlines ---------- */
+function pageGray(p){
+  const c = document.createElement('canvas'); c.width = p.w; c.height = p.h;
+  const g = c.getContext('2d'); g.drawImage(p.img, 0, 0);
+  const d = g.getImageData(0, 0, p.w, p.h).data, G = new Uint8Array(p.w * p.h);
+  for (let i = 0, j = 0; j < G.length; i += 4, j++) G[j] = 0.3 * d[i] + 0.59 * d[i+1] + 0.11 * d[i+2];
+  let th = otsu(G); th = Math.max(100, Math.min(200, th));
+  const D = new Uint8Array(G.length);
+  for (let i = 0; i < G.length; i++) D[i] = G[i] < th ? 1 : 0;
+  return D;
+}
+function findStaves(D, W, H){
+  const found = [];
+  for (const [f0, f1] of [[0.08, 0.38], [0.35, 0.65], [0.62, 0.92]]) {
+    const x0 = Math.round(W * f0), x1 = Math.round(W * f1), bw = x1 - x0;
+    const lines = []; let cur = null;
+    for (let y = 0; y < H; y++) {
+      let n = 0; const r = y * W; for (let x = x0; x < x1; x++) n += D[r + x];
+      if (n / bw > 0.45) { if (cur && y - cur.e <= 1) cur.e = y; else { cur = {s: y, e: y}; lines.push(cur); } }
+    }
+    const cs = lines.filter(l => l.e - l.s < 12).map(l => (l.s + l.e) / 2);
+    for (let i = 0; i + 4 < cs.length; ) {
+      const w5 = cs.slice(i, i + 5), gaps = w5.slice(1).map((v, k) => v - w5[k]);
+      const mn = Math.min(...gaps), mx = Math.max(...gaps), avg = gaps.reduce((s, v) => s + v, 0) / 4;
+      if (mn > 5 && mx < 60 && (mx - mn) < avg * 0.35) { found.push({top: w5[0], bot: w5[4], sp: avg, lines: w5}); i += 5; }
+      else i++;
+    }
+  }
+  found.sort((p, q) => p.top - q.top);
+  const staves = [];
+  for (const s of found) { const l = staves[staves.length - 1]; if (l && Math.abs(s.top - l.top) < l.sp * 2) continue; staves.push(s); }
+  return staves;
+}
+function measuresInStaff(D, W, H, st, prevBot, nextTop){
+  const {top, bot, sp} = st, y0 = Math.round(top) - 1, y1 = Math.round(bot) + 1, rows = y1 - y0 + 1;
+  const dk = (x, y) => (x >= 0 && x < W && y >= 0 && y < H) ? D[y * W + x] : 0;
+  const dk3 = (x, y) => dk(x - 1, y) | dk(x, y) | dk(x + 1, y);
+  // where the staff lines start and end
+  const tol = Math.max(3, Math.round(sp * 0.35));
+  const onLines = x => st.lines.filter(ly => { const r = Math.round(ly); for (let d = -tol; d <= tol; d++) if (dk3(x, r + d)) return true; return false; }).length >= 4;
+  let left = -1, right = -1;
+  for (let x = 0; x < W; x++) { let ok = true; for (let k = 0; k < sp * 3; k += 2) if (!onLines(x + k)) { ok = false; break; } if (ok) { left = x; break; } }
+  const onLines3 = x => st.lines.filter(ly => { const r = Math.round(ly); for (let d = -4; d <= 4; d++) if (dk3(x, r + d)) return true; return false; }).length >= 3;
+  for (let x = W - 1; x >= 0; x--) { let ok = true; for (let k = 0; k < sp * 3; k += 2) if (!onLines3(x - k)) { ok = false; break; } if (ok) { right = x; break; } }
+  st.dbg = {left, right};
+  if (left < 0 || right - left < sp * 8) return [];
+  // barlines: dark through the whole staff, and not sticking out above or below it (stems do)
+  const cand = [];
+  const k0 = Math.round(sp * 0.6), k1 = Math.round(sp * 1.6);
+  for (let x = left; x < W; x++) {
+    let n = 0; for (let y = y0 + 2; y <= y1 - 2; y++) n += dk3(x, y);
+    if (n / (rows - 4) < 0.85) continue;
+    let up = 0, dn = 0;
+    for (let k = k0; k <= k1; k++) { up += dk(x, y0 - k); dn += dk(x, y1 + k); }
+    if (up > (k1 - k0) * 0.4 || dn > (k1 - k0) * 0.4) continue;
+    // a barline is a thin straight stroke: in every space between the lines the dark part is narrow
+    // (stacked rests or note heads are wide)
+    // a barline is a thin straight stroke: across most rows of the staff its dark part is narrow
+    // (stacked rests or note heads are wide; rows on a staff line are long and do not count either way)
+    let narrow = 0, counted = 0;
+    for (let y = y0 + 2; y <= y1 - 2; y++) {
+      if (!dk3(x, y)) continue;
+      let l = dk(x, y) ? x : (dk(x - 1, y) ? x - 1 : x + 1), r = l;
+      while (l > x - sp * 2 && dk(l - 1, y)) l--;
+      while (r < x + sp * 2 && dk(r + 1, y)) r++;
+      const wdt = r - l + 1;
+      if (wdt >= sp * 1.5) continue;
+      counted++; if (wdt <= Math.max(5, sp * 0.45)) narrow++;
+    }
+    if (!counted || narrow / counted < 0.7) continue;
+    cand.push(x);
+  }
+  const bars = [];
+  for (const x of cand) { const b = bars[bars.length - 1]; if (b && x - b.e <= Math.max(3, sp * 1.2)) b.e = x; else bars.push({s: x, e: x}); }
+  // measure edges
+  st.dbg.bars = bars.map(b => [b.s, b.e]);
+  if (bars.length && bars[bars.length - 1].e > right) right = bars[bars.length - 1].e;
+  const edges = [left];
+  for (const b of bars) { if (b.s - edges[edges.length - 1] > sp * 1.5) edges.push((b.s + b.e) / 2); else edges[edges.length - 1] = Math.max(edges[edges.length - 1], (b.s + b.e) / 2); }
+  if (right - edges[edges.length - 1] > sp * 2) edges.push(right);
+  for (let i = 1; i < edges.length - 1; ) { if (edges[i] - edges[i - 1] < sp * 5) edges.splice(i, 1); else i++; }
+  if (edges.length > 2 && edges[edges.length - 1] - edges[edges.length - 2] < sp * 5) edges.splice(edges.length - 2, 1);
+  const ty = Math.max(prevBot, top - sp * 2.6), by = Math.min(nextTop, bot + sp * 2.3);
+  const out = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const a = Math.round(edges[i] - sp * 0.15), b = Math.round(edges[i + 1] + sp * 0.15);
+    if (b - a < sp * 2) continue;
+    // repeat sign check: count only short ink runs (staff lines and beams are long runs)
+    let ink = 0, minx = 1e9, maxx = -1, above = 0;
+    const ia = Math.round(a + sp * (i === 0 ? 3 : 0.8)), ib = Math.round(b - sp * 0.8), maxRun = sp * 1.2;
+    const colInk = new Float32Array(Math.max(1, ib - ia + 1));
+    const nearLine = y => st.lines.some(ly => Math.abs(y - ly) <= 3);
+    for (let y = Math.round(top - sp * 2); y <= Math.round(bot + sp * 2); y++) {
+      if (nearLine(y)) continue;
+      let x = ia;
+      while (x <= ib) {
+        if (!dk(x, y)) { x++; continue; }
+        let e = x; while (e + 1 <= ib && dk(e + 1, y)) e++;
+        if (e - x + 1 <= maxRun) {
+          ink += e - x + 1; for (let q = x; q <= e; q++) colInk[q - ia]++; if (y < top - sp * 0.4) above += e - x + 1;
+        }
+        x = e + 1;
+      }
+    }
+    if (ink > 0) {
+      let acc = 0; const lo = ink * 0.1, hi = ink * 0.9;
+      for (let q = 0; q < colInk.length; q++) { acc += colInk[q]; if (minx > 1e8 && acc >= lo) minx = q + ia; if (maxx < 0 && acc >= hi) { maxx = q + ia; break; } }
+    }
+    out.push({x: a, y: Math.round(ty), w: b - a, h: Math.round(by - ty), ink, minx, maxx, above, mid: (a + b) / 2, sp});
+  }
+  return out;
+}
+function autoMeasures(p, pageIndex){
+  const W = p.w, H = p.h, D = pageGray(p), staves = findStaves(D, W, H);
+  const all = [];
+  staves.forEach((st, i) => {
+    const prevBot = i > 0 ? (staves[i - 1].bot + st.top) / 2 : 0;
+    const nextTop = i + 1 < staves.length ? (st.bot + staves[i + 1].top) / 2 : H;
+    all.push(...measuresInStaff(D, W, H, st, prevBot, nextTop));
+  });
+  return all.map(m => {
+    const centered = m.maxx >= 0 && Math.abs((m.minx + m.maxx) / 2 - m.mid) < m.w * 0.2 && (m.maxx - m.minx) < m.sp * 6;
+    const empty = m.ink < m.sp * m.sp * 0.6;
+    const sign = (m.ink < m.sp * m.sp * 8 && centered) || empty;
+    return {box: {type: 'box', page: pageIndex, x: m.x, y: m.y, w: m.w, h: m.h}, repeat: sign ? (!empty && m.above > m.sp * 2 ? 2 : 1) : 0, dbg: [m.ink, m.minx, m.maxx, m.above]};
+  });
+}
+// add the found measures to the end of the list, turning repeat signs into "照第幾小節打"
+function appendAuto(found){
+  let added = 0, reps = 0;
+  for (const f of found) {
+    const pos = ED.seq.length + 1;
+    if (f.repeat === 1 && pos > 1) { ED.seq.push({type: 'rep', of: pos - 1, at: f.box}); reps++; }
+    else if (f.repeat === 2 && pos > 2) {
+      const L = Object.assign({}, f.box, {w: Math.round(f.box.w / 2)}), R = Object.assign({}, f.box, {x: f.box.x + L.w, w: f.box.w - L.w});
+      ED.seq.push({type: 'rep', of: pos - 2, at: L}, {type: 'rep', of: pos - 1, at: R}); reps += 2;
+    }
+    else ED.seq.push(f.box);
+    added += f.repeat === 2 && pos > 2 ? 2 : 1;
+  }
+  return {added, reps};
+}
+async function autoPages(indices){
+  let total = 0, reps = 0, empty = 0;
+  for (const i of indices) {
+    busy('正在找第 ' + (i + 1) + ' 頁的小節…');
+    await new Promise(r => setTimeout(r, 20));
+    const found = autoMeasures(ED.pages[i], i);
+    if (!found.length) { empty++; continue; }
+    const r = appendAuto(found); total += r.added; reps += r.reps;
+  }
+  busy(); ED.sel = -1; edRender();
+  if (total) toast('自動找到 ' + total + ' 個小節' + (reps ? '（其中 ' + reps + ' 個是反覆記號）' : '') + '，請檢查一遍');
+  else toast('這' + (indices.length > 1 ? '些' : '一') + '頁找不到五線譜，請用手指框選');
+  if (empty && total) toast('有 ' + empty + ' 頁找不到五線譜，請用手指框選');
+}
+$('#edAuto').addEventListener('click', () => {
+  if (!ED.pages[ED.cur]) { toast('先加入譜面'); return; }
+  const had = ED.seq.some(it => it.type === 'box' && it.page === ED.cur);
+  if (had) {
+    // redo this page: drop its frames (and repeats that only pointed at them), keep the rest
+    const gone = new Set(); ED.seq.forEach((it, i) => { if (it.type === 'box' && it.page === ED.cur) gone.add(i); });
+    ED.seq = renumberWithout(ED.seq, gone);
+  }
+  autoPages([ED.cur]);
+});
 
 /* boot */
 (async () => {
