@@ -192,6 +192,17 @@ button.danger{color:#b42318}
 .empty-state{grid-row:2 / 4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
 .empty-state[hidden]{display:none}
 .empty-on main,.empty-on footer{display:none !important}
+
+#fx{position:fixed;inset:0;z-index:30;background:var(--bg);display:grid;grid-template-rows:auto auto 1fr;gap:8px;padding:10px 14px}
+#fx[hidden]{display:none}
+.fx-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fx-top b{font-size:20px;margin-right:6px}
+.fx-stage{min-height:0;display:flex;align-items:center;justify-content:center;background:#222;border-radius:10px;overflow:hidden;padding:24px}
+.fx-wrap{position:relative;max-height:100%;max-width:100%;display:inline-block;line-height:0}
+.fx-wrap img{max-width:100%;max-height:calc(100vh - 190px);display:block;user-select:none;-webkit-user-select:none;pointer-events:none}
+#fxSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#fxPoly{fill:rgba(239,163,0,.15);stroke:#efa300;stroke-width:6;vector-effect:non-scaling-stroke}
+.hdl{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(239,163,0,.35);border:4px solid #efa300;touch-action:none;cursor:grab}
 </style>
 </head>
 <body>
@@ -278,6 +289,24 @@ button.danger{color:#b42318}
   <div class="ed-seq" id="edSeq"></div>
 </section>
 
+
+<!-- ===== photo clean-up ===== -->
+<section id="fx" hidden aria-label="整理照片">
+  <div class="fx-top">
+    <b>整理照片</b>
+    <button id="fxAuto">自動找邊緣</button>
+    <button id="fxFull">用整張</button>
+    <button id="fxLight" aria-pressed="true">去除陰影</button>
+    <span class="spacer"></span>
+    <button id="fxSkip">不整理，直接用</button>
+    <button id="fxApply" class="primary">拉直並使用</button>
+  </div>
+  <div class="ed-hint" id="fxHint"></div>
+  <div class="fx-stage"><div class="fx-wrap" id="fxStage"><img id="fxImg" alt="">
+    <svg id="fxSvg" preserveAspectRatio="none"><polygon id="fxPoly"></polygon></svg>
+    <span class="hdl"></span><span class="hdl"></span><span class="hdl"></span><span class="hdl"></span>
+  </div></div>
+</section>
 <div class="busy" id="busy" hidden></div>
 
 <main id="score" aria-live="off">
@@ -1202,7 +1231,7 @@ async function addFiles(files){
     for (const f of files) {
       busy('正在讀取 ' + f.name + '…');
       if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) ED.pages.push(...await pdfToPages(f));
-      else ED.pages.push(await shrinkImage(f, 2400));
+      else { busy(); ED.pages.push(await cleanPhoto(await shrinkImage(f, 3000).then(p => p.blob))); }
     }
     ED.cur = ED.pages.length - 1;
   } catch(e) { toast(e.message || '讀取失敗'); }
@@ -1358,6 +1387,271 @@ $('#libNew').addEventListener('click', () => openEditor(null));
 $('#libExport').addEventListener('click', exportAll);
 $('#libImport').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
 $('#songSel').addEventListener('change', () => { selectSong($('#songSel').value); $('#songSel').blur(); });
+
+/* ---------- photo clean-up: find the paper, flatten it, straighten it, remove shadows ---------- */
+function grayOf(img, maxW){
+  const s = Math.min(1, maxW / img.naturalWidth);
+  const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, out = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; j < out.length; i += 4, j++) out[j] = 0.3 * d[i] + 0.59 * d[i+1] + 0.11 * d[i+2];
+  return {g: out, w, h, s};
+}
+function otsu(a){
+  const hist = new Array(256).fill(0); for (const v of a) hist[v]++;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, th = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue; const wF = a.length - wB; if (!wF) break;
+    sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best) { best = v; th = t; }
+  }
+  return th;
+}
+// returns four corners [tl, tr, br, bl] in full-size pixels, or null when the paper is not clear
+function detectPaper(img){
+  const {g, w, h, s} = grayOf(img, 360);
+  const th = otsu(g), bright = new Uint8Array(w * h);
+  for (let i = 0; i < g.length; i++) bright[i] = g[i] > th ? 1 : 0;
+  // close small gaps (the printed notes) so the page is one piece
+  const closed = new Uint8Array(w * h), r = 3;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let n = 0, c = 0;
+    for (let dy = -r; dy <= r; dy += r) for (let dx = -r; dx <= r; dx += r) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; n++; c += bright[yy * w + xx];
+    }
+    closed[y * w + x] = c * 2 >= n ? 1 : 0;
+  }
+  // largest bright region
+  const lab = new Int32Array(w * h), stack = []; let bestId = 0, bestN = 0, id = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!closed[i] || lab[i]) continue;
+    id++; let n = 0; stack.push(i); lab[i] = id;
+    while (stack.length) {
+      const p = stack.pop(); n++; const x = p % w, y = (p / w) | 0;
+      const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
+      for (const q of nb) if (q >= 0 && closed[q] && !lab[q]) { lab[q] = id; stack.push(q); }
+    }
+    if (n > bestN) { bestN = n; bestId = id; }
+  }
+  if (bestN < w * h * 0.15) return null;
+  let tl = null, tr = null, br = null, bl = null, a = Infinity, b = -Infinity, c2 = -Infinity, d = Infinity;
+  for (let i = 0; i < w * h; i++) {
+    if (lab[i] !== bestId) continue;
+    const x = i % w, y = (i / w) | 0;
+    if (x + y < a) { a = x + y; tl = [x, y]; }
+    if (x + y > b) { b = x + y; br = [x, y]; }
+    if (x - y > c2) { c2 = x - y; tr = [x, y]; }
+    if (x - y < d) { d = x - y; bl = [x, y]; }
+  }
+  const touches = [tl, tr, br, bl].filter(p => p[0] <= 1 || p[1] <= 1 || p[0] >= w - 2 || p[1] >= h - 2).length;
+  if (touches === 4 && bestN > w * h * 0.9) return null;   // the paper fills the whole photo already
+  const fine = grayOf(img, 900), k = fine.s / s;
+  const q2 = refineQuad(fine.g, fine.w, fine.h, [tl, tr, br, bl].map(p => [p[0] * k, p[1] * k]));
+  return q2.map(p => [p[0] / fine.s, p[1] / fine.s]);
+}
+
+// second pass: walk along each side and find where the paper really ends
+// (a wide bright-to-dark step, so a printed line or a shadow inside the page does not fool it)
+function refineQuad(G, w, h, q){
+  const at = (x, y) => { x = Math.round(x); y = Math.round(y); return (x < 0 || y < 0 || x >= w || y >= h) ? -1 : G[y * w + x]; };
+  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+  const R = Math.round(Math.max(w, h) * 0.08), lines = [];
+  for (let k = 0; k < 4; k++) {
+    const a = q[k], b = q[(k + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    let nx = -dy / L, ny = dx / L;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }   // point outward
+    const pts = [];
+    for (let t = 0.12; t <= 0.88; t += 0.03) {
+      const px = a[0] + dx * t, py = a[1] + dy * t;
+      let best = 0, bo = null;
+      for (let o = -R; o <= R; o++) {
+        let inS = 0, outS = 0, n = 0;
+        for (let j = 3; j <= 9; j++) {
+          const vi = at(px + nx * (o - j), py + ny * (o - j)), vo = at(px + nx * (o + j), py + ny * (o + j));
+          if (vi < 0 || vo < 0) { n = -1; break; }
+          inS += vi; outS += vo; n++;
+        }
+        if (n <= 0) continue;
+        const step = (inS - outS) / n;
+        if (step > best) { best = step; bo = o; }
+      }
+      if (bo !== null && best > 12) pts.push([px + nx * bo, py + ny * bo]);
+    }
+    if (pts.length < 6) return q;
+    // straight-line fit, then drop the worst points and fit again
+    const fit = P => {
+      const mxp = P.reduce((s, p) => s + p[0], 0) / P.length, myp = P.reduce((s, p) => s + p[1], 0) / P.length;
+      let sxx = 0, sxy = 0, syy = 0;
+      for (const [x, y] of P) { sxx += (x - mxp) ** 2; sxy += (x - mxp) * (y - myp); syy += (y - myp) ** 2; }
+      const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      return {px: mxp, py: myp, ux: Math.cos(ang), uy: Math.sin(ang)};
+    };
+    let f = fit(pts);
+    const res = pts.map(p => Math.abs((p[0] - f.px) * -f.uy + (p[1] - f.py) * f.ux));
+    const lim = Math.max(1.5, [...res].sort((x, y) => x - y)[Math.floor(res.length / 2)] * 2.5);
+    const keep = pts.filter((p, i) => res[i] <= lim);
+    if (keep.length >= 5) f = fit(keep);
+    lines.push(f);
+  }
+  const cross = (A, B) => {
+    const d = A.ux * B.uy - A.uy * B.ux; if (Math.abs(d) < 1e-6) return null;
+    const t = ((B.px - A.px) * B.uy - (B.py - A.py) * B.ux) / d;
+    return [A.px + A.ux * t, A.py + A.uy * t];
+  };
+  const out = [cross(lines[3], lines[0]), cross(lines[0], lines[1]), cross(lines[1], lines[2]), cross(lines[2], lines[3])];
+  if (out.some(p => !p)) return q;
+  for (let i = 0; i < 4; i++) if (Math.hypot(out[i][0] - q[i][0], out[i][1] - q[i][1]) > R * 2) return q;
+  return out.map(p => [Math.max(0, Math.min(w - 1, p[0])), Math.max(0, Math.min(h - 1, p[1]))]);
+}
+function solve(A, bv){
+  const n = bv.length, M = A.map((row, i) => [...row, bv[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  return M.map((row, i) => row[n] / row[i]);
+}
+// homography that maps output rectangle points to photo points
+function homography(dst, src){
+  const A = [], bv = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = dst[i], [u, v] = src[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); bv.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); bv.push(v);
+  }
+  return solve(A, bv);
+}
+const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+function warpPaper(img, q){
+  let W = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), H = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+  const sc = Math.min(1, 2200 / W); W = Math.round(W * sc); H = Math.round(H * sc);
+  const src = document.createElement('canvas'); src.width = img.naturalWidth; src.height = img.naturalHeight;
+  src.getContext('2d').drawImage(img, 0, 0);
+  const sd = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, SW = src.width, SH = src.height;
+  const hm = homography([[0, 0], [W, 0], [W, H], [0, H]], q);
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const og = out.getContext('2d'), od = og.createImageData(W, H), o = od.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const z = hm[6] * x + hm[7] * y + 1, u = (hm[0] * x + hm[1] * y + hm[2]) / z, v = (hm[3] * x + hm[4] * y + hm[5]) / z;
+    const x0 = Math.floor(u), y0 = Math.floor(v), fx = u - x0, fy = v - y0, k = (y * W + x) * 4;
+    if (x0 < 0 || y0 < 0 || x0 >= SW - 1 || y0 >= SH - 1) { o[k] = o[k+1] = o[k+2] = 255; o[k+3] = 255; continue; }
+    const i00 = (y0 * SW + x0) * 4, i10 = i00 + 4, i01 = i00 + SW * 4, i11 = i01 + 4;
+    for (let ch = 0; ch < 3; ch++)
+      o[k + ch] = (sd[i00+ch] * (1 - fx) + sd[i10+ch] * fx) * (1 - fy) + (sd[i01+ch] * (1 - fx) + sd[i11+ch] * fx) * fy;
+    o[k+3] = 255;
+  }
+  og.putImageData(od, 0, 0);
+  return out;
+}
+// small leftover tilt: try angles and keep the one where staff lines line up best
+function deskew(canvas){
+  const w = 700, s = w / canvas.width, h = Math.round(canvas.height * s);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(canvas, 0, 0, w, h);
+  const d = c.getContext('2d').getImageData(0, 0, w, h).data, ink = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (d[i] + d[i+1] + d[i+2] < 330) ink.push(x, y); }
+  let best = 0, bestScore = -1;
+  for (let a = -4; a <= 4.001; a += 0.1) {
+    const t = Math.tan(a * Math.PI / 180), rows = new Float64Array(h + w);
+    for (let i = 0; i < ink.length; i += 2) { const r = Math.round(ink[i+1] - ink[i] * t) + w; if (r >= 0 && r < rows.length) rows[r]++; }
+    let sc = 0; for (const v of rows) sc += v * v;
+    if (sc > bestScore) { bestScore = sc; best = a; }
+  }
+  if (Math.abs(best) < 0.15) return canvas;
+  const r = -best * Math.PI / 180, out = document.createElement('canvas');
+  out.width = canvas.width; out.height = canvas.height;
+  const g = out.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, out.width, out.height);
+  g.translate(out.width / 2, out.height / 2); g.rotate(r); g.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  return out;
+}
+// even out the lighting so shadows turn white and the ink stays dark
+function flattenLight(canvas){
+  const W = canvas.width, H = canvas.height, bw = Math.max(8, Math.round(W / 24)), bh = Math.max(8, Math.round(H / 24));
+  const small = document.createElement('canvas'); small.width = bw; small.height = bh;
+  const sg = small.getContext('2d'); sg.drawImage(canvas, 0, 0, bw, bh);
+  // background = brightest nearby value, so printed notes do not darken it
+  const sd = sg.getImageData(0, 0, bw, bh), a = sd.data, mx = new Uint8ClampedArray(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = Math.min(bw - 1, Math.max(0, x + dx)), yy = Math.min(bh - 1, Math.max(0, y + dy)), i = (yy * bw + xx) * 4;
+      m = Math.max(m, 0.3 * a[i] + 0.59 * a[i+1] + 0.11 * a[i+2]);
+    }
+    mx[y * bw + x] = m;
+  }
+  for (let i = 0; i < mx.length; i++) { a[i*4] = a[i*4+1] = a[i*4+2] = mx[i]; a[i*4+3] = 255; }
+  sg.putImageData(sd, 0, 0);
+  const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+  const bgc = bg.getContext('2d'); bgc.imageSmoothingEnabled = true; bgc.filter = 'blur(' + Math.round(W / 60) + 'px)';
+  bgc.drawImage(small, 0, 0, W, H);
+  const g = canvas.getContext('2d'), id = g.getImageData(0, 0, W, H), p = id.data, b = bgc.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < p.length; i += 4) {
+    const v = 0.3 * p[i] + 0.59 * p[i+1] + 0.11 * p[i+2], bgv = Math.max(60, b[i]);
+    const n = Math.min(255, v / bgv * 255);
+    p[i] = p[i+1] = p[i+2] = n;
+  }
+  g.putImageData(id, 0, 0);
+  return canvas;
+}
+
+/* ---- the "整理照片" screen ---- */
+const FX = {img: null, q: null, done: null, drag: -1};
+function fixRender(){
+  const img = FX.img, W = img.naturalWidth, H = img.naturalHeight;
+  $('#fxSvg').setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  $('#fxPoly').setAttribute('points', FX.q.map(p => p.join(',')).join(' '));
+  $$('#fxStage .hdl').forEach((h, i) => { h.style.left = (FX.q[i][0] / W * 100) + '%'; h.style.top = (FX.q[i][1] / H * 100) + '%'; });
+}
+function fixFull(){ const W = FX.img.naturalWidth, H = FX.img.naturalHeight; FX.q = [[0, 0], [W, 0], [W, H], [0, H]]; }
+function fixAuto(){
+  const q = detectPaper(FX.img);
+  if (q) { FX.q = q; $('#fxHint').textContent = '已自動找到紙張邊緣。四個角不準的話，用手指拖動圓點調整。'; }
+  else { fixFull(); $('#fxHint').textContent = '找不到清楚的紙張邊緣，先用整張照片。可以拖動四個角的圓點，只框住鼓譜。'; }
+  fixRender();
+}
+function cleanPhoto(file){
+  return new Promise(async res => {
+    const p = await pageFromBlob(file);
+    FX.img = p.img; FX.done = res; FX.url = p.url;
+    $('#fxImg').src = p.url; $('#fx').hidden = false;
+    fixAuto();
+  });
+}
+$$('#fxStage .hdl').forEach((h, i) => {
+  h.addEventListener('pointerdown', e => { e.preventDefault(); FX.drag = i; h.setPointerCapture(e.pointerId); });
+  h.addEventListener('pointermove', e => {
+    if (FX.drag !== i) return;
+    const r = $('#fxImg').getBoundingClientRect(), W = FX.img.naturalWidth, H = FX.img.naturalHeight;
+    FX.q[i] = [Math.max(0, Math.min(W, (e.clientX - r.left) / r.width * W)), Math.max(0, Math.min(H, (e.clientY - r.top) / r.height * H))];
+    fixRender();
+  });
+  h.addEventListener('pointerup', () => { FX.drag = -1; });
+});
+$('#fxAuto').addEventListener('click', fixAuto);
+$('#fxFull').addEventListener('click', () => { fixFull(); fixRender(); });
+$('#fxSkip').addEventListener('click', async () => {
+  $('#fx').hidden = true; busy('處理中…');
+  const out = await shrinkImage(await (await fetch(FX.url)).blob(), 2400);
+  busy(); FX.done(out);
+});
+$('#fxApply').addEventListener('click', () => {
+  busy('正在拉直和去除陰影…');
+  setTimeout(async () => {
+    try {
+      let c = warpPaper(FX.img, FX.q);
+      c = deskew(c);
+      if ($('#fxLight').getAttribute('aria-pressed') === 'true') c = flattenLight(c);
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+      $('#fx').hidden = true; busy();
+      FX.done(await pageFromBlob(b));
+    } catch(e) { busy(); toast('處理失敗：' + e.message); }
+  }, 30);
+});
+$('#fxLight').addEventListener('click', e => { const b = e.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); });
 
 /* boot */
 (async () => {
