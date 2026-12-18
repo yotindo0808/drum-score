@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大字鼓譜練習</title>
+<meta name="theme-color" content="#1d4a73">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="大字鼓譜">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: one-screen app — song bar on top, large score slots fill the middle, transport + mode controls docked at the bottom */
+  --bg:#e7ebef;
+  --paper:#ffffff;
+  --ink:#16202a;
+  --muted:#5a6774;
+  --line:#c5ced7;
+  --accent:#efa300;
+  --accent-soft:#fff2cc;
+  --btn:#1d4a73;
+  --btn-ink:#ffffff;
+  --chip:#d9e0e7;
+  --font-ui:"Noto Sans TC","PingFang TC","Heiti TC",system-ui,sans-serif;
+  --font-num:"Barlow Condensed","Noto Sans TC",system-ui,sans-serif;
+  --score-filter:none;
+  --score-blend:multiply;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e1216; --paper:#141414; --ink:#e8edf2; --muted:#9ba8b5; --line:#2d3741;
+    --accent:#ffbd2b; --accent-soft:#2c2410; --btn:#3a78b0; --btn-ink:#ffffff; --chip:#222b34;
+    --score-filter:invert(.93); --score-blend:screen; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e1216; --paper:#141414; --ink:#e8edf2; --muted:#9ba8b5; --line:#2d3741;
+  --accent:#ffbd2b; --accent-soft:#2c2410; --btn:#3a78b0; --btn-ink:#ffffff; --chip:#222b34;
+  --score-filter:invert(.93); --score-blend:screen; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-ui);font-size:17px;
+  display:grid;grid-template-rows:auto 1fr auto;grid-template-columns:minmax(0,1fr);overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;background:var(--chip);padding:10px 14px;min-height:48px;touch-action:manipulation}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button[aria-pressed="true"]{background:var(--btn);color:var(--btn-ink)}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+
+/* top bar */
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.songpick{display:flex;align-items:center;gap:8px;flex:1 1 320px;min-width:0}
+.songpick .lbl{color:var(--muted);font-size:15px;white-space:nowrap}
+#songSel{flex:1 1 auto;min-width:0;max-width:460px;min-height:48px;font-size:19px;font-weight:700;padding:6px 12px;border:2px solid var(--line);border-radius:10px;background:var(--paper)}
+.view{display:flex;gap:6px;align-items:center}
+.view .lbl{color:var(--muted);font-size:15px}
+.seg{display:flex;background:var(--chip);border-radius:10px;padding:3px;gap:3px}
+.seg button{min-height:42px;padding:6px 12px;background:transparent}
+.seg button[aria-pressed="true"]{background:var(--btn);color:var(--btn-ink)}
+
+/* score */
+main{position:relative;min-height:0;display:grid;gap:10px;padding:12px 16px;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(0,1fr)}
+.slot{position:relative;min-height:0;min-width:0;background:var(--paper);border:3px solid var(--line);border-radius:12px;
+  display:grid;grid-template-rows:1fr;padding:8px 14px;cursor:pointer;transition:opacity .2s}
+.slot.now{border-color:var(--accent);background:var(--accent-soft);opacity:1}
+.slot.later{opacity:.82}
+.slot.wrapped{border-style:dashed}
+.slot .next{font-size:15px;color:var(--muted)}
+.slot.empty{visibility:hidden}
+.slot .tag{position:absolute;top:4px;left:12px;display:flex;gap:10px;align-items:baseline;color:var(--muted)}
+.slot .tag b{font-family:var(--font-num);font-size:26px;color:var(--ink);line-height:1}
+.slot.now .tag b{color:var(--ink)}
+.slot .tag .rep{font-size:15px}
+.slot .pic{min-height:0;display:flex;align-items:center;justify-content:center}
+.slot img{height:100%;max-width:100%;object-fit:contain;filter:var(--score-filter);mix-blend-mode:var(--score-blend);display:block}
+.beats{display:inline-flex;gap:12px;align-items:center;margin-left:auto;flex:0 0 auto}
+
+.beat{width:34px;height:34px;border-radius:50%;border:3px solid var(--muted)}
+.beat.on{background:var(--accent);border-color:var(--accent)}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.overlay .big{font-family:var(--font-num);font-weight:700;font-size:min(34vh,260px);line-height:1;color:var(--accent);
+  text-shadow:0 2px 0 var(--bg),0 0 24px var(--bg)}
+.overlay .small{font-size:24px;font-weight:700;background:var(--bg);padding:4px 14px;border-radius:999px}
+.overlay[hidden]{display:none}
+
+/* bottom */
+footer{border-top:1px solid var(--line);padding:8px 16px 10px;display:grid;gap:8px;background:var(--bg)}
+footer button,footer .filebtn{min-height:44px;padding:8px 10px}
+.transport,#commonPanel,#row3{gap:6px}
+footer .seg button{min-height:40px;padding:6px 10px}
+footer .stepper button{min-width:44px}
+.transport{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.transport .play{background:var(--accent);color:#1d1400;font-weight:700;min-width:110px;font-size:20px}
+.transport,#commonPanel,#row3{flex-wrap:wrap}
+.loopg input[type=number]{width:52px}
+#row3 .group{display:flex;gap:6px;align-items:center}
+.stepper output{min-width:48px}
+.where{margin-left:auto;display:flex;gap:10px;align-items:baseline}
+.where .num{font-size:26px;font-weight:700}
+.where small{color:var(--muted);font-size:15px}
+.modes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.panel{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+[hidden]{display:none !important}
+.group{display:flex;gap:6px;align-items:center}
+.group .lbl{color:var(--muted);font-size:15px;white-space:nowrap}
+.stepper{display:flex;align-items:center;gap:4px}
+.stepper button{min-width:48px;padding:8px}
+.stepper output{min-width:58px;text-align:center;font-family:var(--font-num);font-size:26px;font-weight:700}
+input[type=number]{width:64px;min-height:44px;border:2px solid var(--line);border-radius:8px;background:var(--paper);text-align:center;font-family:var(--font-num);font-size:22px}
+.tap{background:var(--btn);color:var(--btn-ink);font-weight:700;min-width:190px}
+.tapdots{display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle}
+.tapdots i{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;display:inline-block}
+.tapdots i.on{background:currentColor}
+.hint{color:var(--muted);font-size:15px}
+.m-on main,.m-on footer{display:none !important}
+#metro{grid-row:2 / 4;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:20px 16px}
+#metro[hidden]{display:none}
+.m-bpm{display:flex;align-items:center;gap:10px}
+.m-bpm button{min-width:64px;font-size:20px}
+.m-num{display:flex;flex-direction:column;align-items:center;min-width:220px}
+.m-num .num{font-size:min(22vh,150px);font-weight:700;line-height:1}
+.m-num small{color:var(--muted);font-size:16px}
+#mSlider{width:min(640px,90%);accent-color:var(--btn);height:36px}
+.m-beats{display:flex;gap:18px;flex-wrap:wrap;justify-content:center}
+.m-beat{width:64px;height:64px;border-radius:50%;border:4px solid var(--muted);display:flex;align-items:center;justify-content:center;font-family:var(--font-num);font-size:28px;font-weight:700;color:var(--muted)}
+.m-beat.first{border-width:6px}
+.m-beat.on{background:var(--accent);border-color:var(--accent);color:#1d1400}
+.m-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+.m-row .lbl{color:var(--muted);font-size:15px}
+#metro .play{background:var(--accent);color:#1d1400;font-weight:700;min-width:180px;font-size:22px;min-height:60px}
+.toast{pointer-events:none;position:fixed;left:50%;top:84px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:500;z-index:9;max-width:90vw}
+.toast[hidden]{display:none}
+.filebtn{position:relative;overflow:hidden;display:inline-flex;align-items:center;background:var(--btn);color:var(--btn-ink);border-radius:10px;padding:10px 14px;min-height:48px;cursor:pointer;font-weight:500}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+footer.collapsed .panel,footer.collapsed .modes{display:none}
+footer.collapsed .transport .where{margin-left:auto}
+@media (prefers-reduced-motion: reduce){.slot{transition:none}}
+@media (max-width:700px){.where .num{font-size:22px}.transport .play{min-width:90px}}
+.lib-on main,.lib-on footer,.lib-on #metro{display:none !important}
+#lib{grid-row:2 / 4;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+#lib[hidden]{display:none}
+.lib-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.lib-head h2{margin:0;font-size:24px}
+.lib-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.lib-note{margin:0;color:var(--muted);font-size:15px;max-width:65ch}
+#libList{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+#libList li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--paper);border:2px solid var(--line);border-radius:12px;padding:10px 14px}
+#libList li .t{font-weight:700;font-size:19px;flex:1 1 200px;min-width:0}
+#libList li .m{color:var(--muted);font-size:15px}
+#libList li.empty{justify-content:center;color:var(--muted);border-style:dashed}
+button.primary,.btnlike.primary{background:var(--btn);color:var(--btn-ink);font-weight:700}
+.btnlike{position:relative;overflow:hidden;display:inline-flex;align-items:center;background:var(--chip);border-radius:10px;padding:10px 14px;min-height:48px;cursor:pointer}
+.btnlike input{position:absolute;inset:0;opacity:0;cursor:pointer}
+button.danger{color:#b42318}
+
+#ed{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;grid-template-rows:auto auto auto auto 1fr auto;gap:8px;padding:10px 14px}
+#ed[hidden]{display:none}
+.ed-top,.ed-pages,.ed-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ed-top label{display:flex;gap:6px;align-items:center;font-weight:500}
+#edTitle{min-height:44px;border:2px solid var(--line);border-radius:8px;padding:4px 10px;font-size:18px;width:min(360px,60vw);background:var(--paper)}
+#edBpm,#edRepN{width:72px;min-height:44px;border:2px solid var(--line);border-radius:8px;text-align:center;font-size:18px;background:var(--paper)}
+.spacer{flex:1}
+#edThumbs{display:flex;gap:6px;overflow-x:auto;max-width:100%}
+#edThumbs button{padding:3px;min-height:0;border:3px solid transparent;background:var(--paper);position:relative}
+#edThumbs button[aria-pressed="true"]{border-color:var(--accent)}
+#edThumbs img{height:64px;display:block}
+#edThumbs span{position:absolute;left:4px;top:2px;font-size:12px;background:var(--ink);color:var(--bg);border-radius:6px;padding:0 5px}
+.ed-tools .grp{display:inline-flex;gap:6px;align-items:center}
+.ed-hint{color:var(--muted);font-size:15px}
+.ed-stage{min-height:0;overflow:auto;background:var(--chip);border-radius:10px;touch-action:pan-x pan-y}
+.ed-stage.draw{touch-action:none}
+.ed-canvas{position:relative;margin:0 auto;width:100%}
+.ed-canvas img{display:block;width:100%;user-select:none;-webkit-user-select:none;pointer-events:none}
+.box{position:absolute;border:3px solid var(--btn);background:rgba(29,74,115,.12);border-radius:4px}
+.box b{position:absolute;left:-3px;top:-24px;background:var(--btn);color:#fff;font-size:14px;padding:1px 7px;border-radius:6px 6px 0 0;font-family:var(--font-num)}
+.box.sel{border-color:var(--accent);background:rgba(239,163,0,.2)}
+.box.sel b{background:var(--accent);color:#1d1400}
+.box.draft{border-style:dashed}
+.ed-seq{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;min-height:52px;align-items:center}
+.ed-seq button{min-width:52px;font-family:var(--font-num);font-size:18px;white-space:nowrap}
+.ed-seq button.rep{border:2px dashed var(--muted)}
+.ed-seq button[aria-pressed="true"]{background:var(--accent);color:#1d1400}
+.ed-seq .none{color:var(--muted)}
+.busy{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:700}
+.busy[hidden]{display:none}
+.empty-state{grid-row:2 / 4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+.empty-state[hidden]{display:none}
+.empty-on main,.empty-on footer{display:none !important}
+</style>
+</head>
+<body>
+<header>
+  <label class="songpick"><span class="lbl">曲目</span><select id="songSel" aria-label="選擇曲目"></select></label>
+  <div class="view">
+    <span class="lbl">一次顯示</span>
+    <div class="seg" id="perPage" role="group" aria-label="一次顯示幾小節">
+      <button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="6">6</button><button data-n="8">8</button>
+    </div>
+    <button id="libBtn">曲目管理</button>
+    <button id="metroBtn" aria-pressed="false">節拍器</button>
+    <button id="themeBtn" aria-label="切換深色譜面">深色</button>
+    <button id="fsBtn">全螢幕</button>
+  </div>
+</header>
+
+<section id="metro" hidden aria-label="純節拍器">
+  <div class="m-bpm">
+    <button data-mb="-10">−10</button><button data-mb="-1">−1</button>
+    <div class="m-num"><span class="num" id="mBpm">100</span><small>♩ / 分鐘</small></div>
+    <button data-mb="1">+1</button><button data-mb="10">+10</button>
+  </div>
+  <input type="range" id="mSlider" min="30" max="250" value="100" aria-label="速度">
+  <div class="m-beats" id="mBeats"></div>
+  <div class="m-row">
+    <span class="lbl">每小節</span>
+    <div class="seg" id="mBeatSeg"><button data-mbeats="2">2</button><button data-mbeats="3">3</button><button data-mbeats="4">4</button><button data-mbeats="5">5</button><button data-mbeats="6">6</button><button data-mbeats="7">7</button></div>
+    <span class="lbl">拍</span>
+    <button id="mAccent" aria-pressed="true">第一拍加重</button>
+  </div>
+  <div class="m-row">
+    <span class="lbl">每拍細分</span>
+    <div class="seg" id="mSubSeg"><button data-msub="1">四分音符</button><button data-msub="2">八分音符</button><button data-msub="3">三連音</button><button data-msub="4">十六分音符</button></div>
+  </div>
+  <div class="m-row">
+    <button id="mPlay" class="play">▶ 開始</button>
+    <button id="mTap" class="tap">點拍測速</button>
+    <span class="hint" id="mTapHint">照你要的速度連點幾下</span>
+  </div>
+</section>
+
+<!-- ===== library screen ===== -->
+<section id="lib" hidden aria-label="曲目管理">
+  <div class="lib-head">
+    <h2>曲目管理</h2>
+    <div class="lib-actions">
+      <button id="libNew" class="primary">＋ 新增曲目</button>
+      <label class="btnlike">匯入備份<input type="file" id="libImport" accept=".json,application/json"></label>
+      <button id="libExport">匯出全部備份</button>
+      <button id="libClose">回到練習</button>
+    </div>
+  </div>
+  <p class="lib-note">曲目、譜和音樂只存在這台裝置的瀏覽器裡，不會上傳到任何地方。換裝置時，先「匯出全部備份」，再到新裝置「匯入備份」。</p>
+  <ul id="libList"></ul>
+</section>
+
+<!-- ===== song editor ===== -->
+<section id="ed" hidden aria-label="編輯曲目">
+  <div class="ed-top">
+    <label>曲名 <input type="text" id="edTitle" placeholder="例如：Yellow"></label>
+    <label>速度 ♩ <input type="number" id="edBpm" min="30" max="250" value="90"></label>
+    <span class="spacer"></span>
+    <button id="edCancel">取消</button>
+    <button id="edSave" class="primary">儲存</button>
+  </div>
+  <div class="ed-pages">
+    <label class="btnlike primary">＋ 加入譜面（照片或 PDF）<input type="file" id="edFiles" accept="image/*,application/pdf" multiple></label>
+    <div id="edThumbs"></div>
+  </div>
+  <div class="ed-tools">
+    <div class="seg" id="edMode">
+      <button data-edmode="draw" aria-pressed="true">▭ 框選小節</button>
+      <button data-edmode="pan">✋ 捲動</button>
+    </div>
+    <button id="edZoomOut" aria-label="縮小">－</button>
+    <button id="edZoomIn" aria-label="放大">＋</button>
+    <button id="edRepPrev">重複上一小節</button>
+    <span class="grp">照第 <input type="number" id="edRepN" min="1" value="1"> 小節 <button id="edRepAdd">加入反覆</button></span>
+    <button id="edDel">刪除選取</button>
+  </div>
+  <div class="ed-hint" id="edHint">先加入譜面，再用手指在譜上把每一小節依序框起來。框錯了點下方的編號選取，再按「刪除選取」。</div>
+  <div class="ed-stage" id="edStage"><div class="ed-canvas" id="edCanvas"><img id="edImg" alt=""><div id="edBoxes"></div><div id="edDraft" class="box draft" hidden></div></div></div>
+  <div class="ed-seq" id="edSeq"></div>
+</section>
+
+<div class="busy" id="busy" hidden></div>
+
+<main id="score" aria-live="off">
+  <div class="overlay" id="overlay" hidden><div class="small" id="ovSmall">預備</div><div class="big" id="ovBig">1</div></div>
+</main>
+
+<footer id="foot">
+  <!-- row 1: transport + loop -->
+  <div class="transport">
+    <button id="homeBtn" aria-label="回到開頭">⏮ 開頭</button>
+    <button id="prevBtn" aria-label="上一小節">◀</button>
+    <button id="playBtn" class="play">▶ 開始</button>
+    <button id="nextBtn" aria-label="下一小節">▶</button>
+    <div class="group loopg">
+      <button id="loopBtn" aria-pressed="false">循環</button>
+      <input type="number" id="loopA" min="1" value="1" aria-label="循環起點小節">
+      <span class="lbl">～</span>
+      <input type="number" id="loopB" min="1" value="4" aria-label="循環終點小節">
+      <button id="loopPageBtn" title="把畫面上這幾小節設成循環範圍">本頁</button>
+    </div>
+    <div class="where">
+      <span><span class="num" id="whereNo">1</span><small>/<span id="whereTotal">19</span></small></span>
+      <span><small>♩</small><span class="num" id="whereBpm">87</span></span>
+    </div>
+    <button id="collapseBtn">收起</button>
+  </div>
+
+  <!-- row 2: how to follow + tempo + beat lights -->
+  <div class="panel" id="commonPanel">
+    <div class="seg" id="modeSeg" role="group" aria-label="跟拍方式">
+      <button data-mode="click">節拍器</button>
+      <button data-mode="tap">外部音樂</button>
+      <button data-mode="audio">音樂檔</button>
+    </div>
+    <div class="group" id="bpmGroup">
+      <div class="stepper">
+        <button data-bpm="-5">−5</button><button data-bpm="-1">−1</button>
+        <output id="bpmOut" class="num">87</output>
+        <button data-bpm="1">+1</button><button data-bpm="5">+5</button>
+      </div>
+      <button id="bpmReset">原速</button>
+    </div>
+    <div class="seg" id="rateSeg" role="group" aria-label="播放速度" hidden>
+      <button data-rate="0.6">60%</button><button data-rate="0.7">70%</button><button data-rate="0.8">80%</button><button data-rate="0.9">90%</button><button data-rate="1">100%</button>
+    </div>
+    <span class="beats" id="beatDots" aria-hidden="true"><span class="beat"></span><span class="beat"></span><span class="beat"></span><span class="beat"></span></span>
+  </div>
+
+  <!-- row 3: switches + what each mode needs -->
+  <div class="panel" id="row3">
+    <button id="countBtn" aria-pressed="true">預備拍</button>
+    <button id="clickBtn" aria-pressed="true">節拍聲</button>
+    <button id="earlyBtn" aria-pressed="true" title="打完的格子馬上換成後面的小節">邊打邊換</button>
+    <span class="group" id="tapPanel" hidden>
+      <button id="tapBtn" class="tap" title="在第 1 小節前的那一小節照拍子點四下，第五拍就從目前小節開始">點 4 下對齊<span class="tapdots" id="tapDots"><i></i><i></i><i></i><i></i></span></button>
+      <button data-nudge="-0.04">譜早</button>
+      <button data-nudge="0.04">譜晚</button>
+      <button id="tapBpmBtn" hidden></button>
+    </span>
+    <span class="group" id="audioPanel" hidden>
+      <label class="filebtn" title="換成其他音檔或錄影">換音檔<input type="file" id="fileIn" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.mp4,.mov"></label>
+      <span class="hint" id="fileName" hidden>沒有音檔</span>
+      <span class="lbl">起點</span>
+      <div class="stepper">
+        <button data-off="-0.05" aria-label="起點提早">−</button>
+        <output id="offOut" class="num">0.00</output>
+        <button data-off="0.05" aria-label="起點延後">+</button>
+      </div>
+      <button id="markBtn" class="tap" title="聽到第 1 小節第 1 拍時點一下">點我對齊</button>
+    </span>
+  </div>
+</footer>
+
+<div class="toast" id="toast" hidden></div>
+<audio id="audio" preload="auto" playsinline></audio>
+
+<script>
+const DATA = {order:[], songs:{}, img:{}, dims:{}};
+const ORDER = DATA.order;
+const DEMO = {"song": {"title": "示範：基本搖滾節奏", "bpm": 90, "tokens": ["I1", "I2", "R2", "R2", "I5", "R5", "I7", "R7"]}, "img": {"demo_01": "data:image/png;base64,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", "demo_02": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABOIAAAG2BAMAAAAgjzQzAAAAGFBMVEX////e3t6/v7+dnZ1/f39aWloXFxcAAADWPRPKAAASK0lEQVR4Xu3dT3Mcx3nH8Wf2T+WYMWngmo2pVW6uFf84V5gicksVF6ByDhnnNeQ9JHkFKReVsyUSPJu0glzN0EByBCQKpSOXZLZUlYuB3UnNv90ZehdYztNoPA18P+WDSwUMhj2/6Z7p7ukWAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgokVnn8Bfb5z9M+Ga/oujc/+r+44OZFLyz65Oq3X2geKzfyRkl/yf54qzYrryiWv9vaNr4uySmBQ9dHVaKyQOcIjEwS8SB79IHPwicfCLxMEvEge/SBz8InHwq3P2nxvLd+Ozf2oVN/78D6v82Nmim9O9s39qFa3PVvmp1TgrpvjVan/wTLcSRwXusJhWSty3+2f+21ZyQ16s9HNnat+cOjpS11nixvJ298wTX8n1+L/c3OLRrcRcMdGqwjOe4+AXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn4tTlzUc3UWrdjVka65OpD8xNmRnBVT5KyY3FUh7oqpZvEJdr9wdVH6W9UjRYrDbt53dKTWP7oKygfFpEjN+j8oSqZm86GjI0V/N3B0pFUSJ63K5e1pijJem5+37kaOP51f0ZYqu9H2vAx0N3KrcnlVMY47G/NzUiRXJF5zVUzx5vyUIlWBr1DHTWR+ebu9ZL952Pfk3uyX+zJtfiDZj4az374rSfMjTcfzyxsN5aj5kSayNstZZ6ApptdyZ3Ya6/F03Pyc9qJHs1++rSmm5Ghe7URD+b75Ka2UuN3Z5Y0eye8VBfDHo3ZZXbaHyVeK0345nl3e7kBTlPJ4fnn78ehZ83Oa7kSzh4ZtOVBk93h/dnlbQ9EU0+G4W7Yq1XqzgSfzametd7LT4AgLLXnQfDleL+7etfhkV/PHnki/+PV7MlJck/TyFq1h5S5u5Hi/bA3bw+Rpo0MUDsfdojVc700U0RV5Pi5blTuxqpiSp7NWpfLw0MTJs7LaaQ2TJ02O8DGJm+4U56v+Yye7xeXtDqZfqk57dFTctP14ojqQPJfiYeeBHCrqb5GkrC6jobxQndOsuuxs6G4CGZWtynpPWUwHZbWjvAlWaVVF3hSXV//HitYweiQvVdckvXuzh532MNFFV6Zf5q1htzdVNhZla9iPR4qH3dRonL9jbcuB6iYQ+TpvDdV1hSRFtdPdUNYVNUu7b55kl9fBHyvuXm3rLCLHu6305eGejJTXREZH6eWNHslz3U2QVpfp5dW2znl1mb5jaVtnEZnsZK2hvq4oq50tOdQWU8XSxJ08S1vDLW3FlFWX3Q1pPXTwKPBy3I/1rXN6ebOHHX3FlD1dDkUeqCsmkeP99v20df5afXUP03eszoa2/hbJq5313onqEXXFVlXkYLwWr/d0rw259Lw3da8NubS61LfOWXW5377voGISkcPxeq+rfG3IPZe+fKp7bcglj6Nt2VY+omZOdloP9a1z3fJBkWQneuDmHeVkt/WF9rUh9+ZobTMeqd6dy8s77t9zUDFlreGDR8rXhvJ+av3qvvK1IXd81PkbJzdBWl1uurgJKk4ZhntzdN3RH3s5/pmD1jn1RD5zck1kutMaTJ00Fsf7bfVrQ+5wfN3JTZC+PHyW6Fvn7PEjclNXzJ028PtURPkqV969uzJ1UTGJnBzJsfa1ITcSV8/DvxP55oOWo5lkRxInN4FM9mWi6fucG43TknLptMRticwHljRaG+n/XOj0pKsadpxZk1nXtNLnIneVh8hFQ4lq0xUaaw+krRrnnRdTnJaUS6ckbq03mQ8sqdyJq+OGGtuyNx9Y0mgNk/nAkkp3MCm60rT68bvKeLbGPdmLHmgOUIq2ktkAjSPLExdtJb+eDSypdDYmX5UjDzrrvdHz8ZqL6vJOfPDCyeWNHiVf511pWq3h9NeVgVqF7uD4t/PxbI1+nBa4m+qysDxxn8aH43LkQWdbXlTH4ZtrDZOns4Elle7G5NnEyeXtx6OjrCtNbVNe5l1pWtGj5Gk6nq1//OgMp1/Ox7PdWJq4zv20BzEfedBZ7432K+PwCnfig3FlHL65aCvtaD100Bq2hmkxuaguu4OT3ayvpfk/q5DeBGlXmv4hfDvtYnhz1HFwP80sTVz2x+bj8M2lFVNloFYhrZiyaRaVSYfNrPXS+RnJY6lMOmxmM+todVBdRo+yQRkH1WV7mA2DOqgu13vHaRfDfPqPC8sSV/wxB63hnTifn6GuLqOtvKN1uhMpZ1YXN0F1VlpD3UE+SUlfXa4VfZ/66vJB3veZPK3OdW4iKuZy5QOerixJXGuYPM7+hLoVn43vzaYtNbWWts6pN0ftpsfIbaatc2o+K62Z6FExDFqMwzeXt875OHzt05CPtlaOTI60xTQbcjtw8XRZWpK4O3E5P0P78pC3zqnKJN4myoopqy5VyoopH6jVHKofvyk6WrWt4WbREqhbw2hrNmVCOerQuV9OUtJXlxWLE9epzIjStYbrvdkwqPLyZq8NuZNd1YcelWHQfNpSU61hMhuU0VWX3cFsfkbyWDV5tzIXYKIbMZrXFfPJsA50biULRo268t3PZgffH9xtPmLST/bnRzr6i/n//2iD6f/Mfvu9RM2P1Irf/jj77T/0bv740adS6si312af0e798m7zSZlrslcppl7zf5wMkv+c/fZEU0xRb/LD7Eiverd+aFxMVcn30T85ORCwksm/uvuEG1hFRw6btwUXprU9UX2DdUVED6bKlyzXun8rHXn/2vVhz19bkgDP2rtIxFgx/Zk4XBgFWAXPcfCLxMEvEge/SBz8InHwi8TBLxIHv0gc/CJx8IvEwS8SB79IHPwicfCLxMEvEge/SBz8InHwi8TBLxIHvzpyTfE57kVpaT79vToiEWMXtyvCF9LwiS+k4VtgX0hfz1cVTyK+kD7N9ZvZiqxJxBfSSv1iGfuIL6RPMy8mvpDWWVMt9nZldEwXU0i9I7rVBa8M7WKs5yykxKkXnL4aHKzPf54CSly5a3smOs9CCZr1YgoocVRxK6ntW5as9CteBZS4X1YLxmBRGqHfN+R8hZM4R5vpXXat2i5LBm/MgBJXy8r0sienqY71YgoncZ/VivJ/m16Ry+4va/9A6jiF+p58zdf7v+TqxfS9vX9tOHVcvSgDXC7bD/PFFEzi6ic6WbDtCVK1TVWnBpuCYBJX7/J9S7wWs19MwSSu/kCcbvuJBeqJ2zNYRmEm7sRga2FD7eX0xOLTbjCJq3XAfWPj8hpUS9wrgycYTuKqWySavHeNqNT+E5PPHsHUcZWinG1Ziz81b0iTbI93c8JJ3H/Myu73PMUtN9+Iy+gWf+Ek7rjsgjsw2VhYMSumkW4H6XMT0BfSe/l0pW//29hXv8Z8k3/l8G7XYjHxhTQ84wtp+BbYF9IIW7B7SCNQ7CEN78LpHcHlQOLgF4mDXyQOfpE4+EXi4BeJg18kDn4FlLj2tt+iCVT7ge0TDyhxtz+5b7ssbfjkxkMbJ7JEQImLpW+6KI2IZc3ImSwWUOLG0towXZY2jCUy3RYElLg9kVs2Lqppr0U+sXyCASXueCyd+jouWOB4LO2B4ZIJKHHp0g+1lVmx0I5IsdGKSQElLm0vbD8U2/BOpFNbYcmWkBJ3bP2h2IaJ7WIKKXHp9+amH4qNeGa6LQgqcXti+6HYiPdiuR8poC+k82V5Pv/RyHW1K11D7vYPJs+PL6ThGV9Iw7dTvpCObuf9rW/nqxpdtDs9keTriz6LOnfF1Po879RQL4rUH4gkLywuzn3qF9LtXxWdOtffmzn3bk8k+vkzS5FrfVGMg/xUu7D4rMBvPFX+A/9vkBbTvyuPch5O+0I6elD2Ita2T7xYWfRtdZCUgVN39M8LvKUdic829LHaWb60d6Q/H8K8frExq8gSZ2rUcN1ZMf1ifqT6TkcNWZ1osyxxrcqmidb67AyNGlbr/5ZqaKldmYlV382tKaMTbZalqdp0RaqidCk/EUOjhrVdhlUTW25Xykm7QXb++0Yn2ixJXFSbpGEmcfk1tTPj0N0jbrWKUyeuuF42J9osSVxt62triZNrLutNjXptq7kx3TSkhaKyNVNMNUsSV789zPSOaK7pebhZO6immGqvp9pdUYvEaRvn87E4cVF9EqmV1ezbReK0V8SZejEpEhepngE/UB7MTDGtUMfVdwg3c+blaVnZp/aDt1PFjel0r/HyYO+c3VkuLa7j6v914vIPahQblydWBh3qN2Zt57CP5LTAy2X1rRTTKnXcT2o/ZOVeKdv6k4+8nOem/qCkOS2ne40XPXtGdz1eXMfVn9AVrYVT5Qv0fCOgC1a/MTVtfT1xuk15ymIyuuvxCokzs31u+QKtuyAO1W5MVTHVjqSsnMoXaDPFtEqrWiuAkcNrpNEq3gyVF+S8nCheVeu+VZ1iVDSq2qks52VxHVdjZXrcT4uzstNa1G5M1S7D1SMpX4y6RTFpHivP09mtqpkdwsu5BRa34haZODstZZtSFtPeecZGYXHiqg3EE8XRXZp1/zq7tGrVYnK2fW6i26Vy1pdsp5hWeY6reGPlTbXsitB0e52fke4CV7J7oHsenBWT7jDn56znuLdfnt/f/jhl0sz0R1dNHn/cP2a5kbLfthwgsnljFp+AnmJqpU2V2btXNqXamKmzr33U0S0fOkzemKnFX0jHMs7enqa/u2Znyste3k36o529kXtFMSWvWsqTKgv8/SvlgURe551Ihoqpgi+k4RlfSMO3zotkwUvNnd5zg686rWx5fUNn1h+oP2YubMZfObvyUba8vqszcyyRzqtFh+zLeyudIlX76SPKazv3Qnfw2tGsgnHs6ECp3XScy9WZOXdW74gp2UCStZnn9iysRMwIKnHZYDmJO0s2Lmm2mIJKXDYhyGxR2pHOvTBbTEElLpvH4/IblEsqnV1jtpjCStzkSD6YeIsF0qlx9W8wDAkrcem8VqffEl9SO/kKtiaZPbHF3olyQZmrYSLSstqsBpa49G2V7eDOlD59WC2moBIXxelEshtnFvgVF/XSYion6VsT0lNRf0te90TasZ1RB4v6d+P310TaPYvDRoYfMP9Ud0uyz83tLOZlUmcrzldVsrmYV0it6lZ5ga2ucGvD58aLKZznuPmSj1ZXuDWh/KrXbFsQTuIq618bXeHWhMqDed/ECX0onMRVV2a22tdkQLH+VGpe3VkSTuKqQ9NW+5oMqN6MJt8dgklcbXVA3h2WqiauXBDClGASV0q+ez22O4Rz4coPpLNiKhe9MSWkHuBU8m9jiW7fHNjs3TQj+c1RWkwWn3dDS9ybsUjy8tXPzVxbY4pP8kdHZospmFa1WNUgXyNhqlvl4zLLRwDzFdhMFlMwicvXhjW7fosZWTElhh86QkucmStrVVb7Wy6mcBKXrcBnuShteJ/VcTbOZaFwEmd1lVFjsi8sSZwLJh+D7cm+sLS5I1cunDou+yLfclEa8Z3xYgooccdHQd0gFyX9It/yjRlQ4kx/E2fIU9vfu4WUuD+O3e4KeUmlbUF9G05TQkqcPDY7ed+UJ/LBVsOmBJW4431ZN3z3WnGyK127MwiDSly6TcddK9fVsJdjuW329MJK3GTH7gouhkx3DF/XsBInh99nozg43Zs9u8UU2Py45DeEbRW/XeWHLkZgdRyCR+LgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTj4ReLgF4mDXyQOfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfgX2vakssnzjaG7y66dglR+IUYrmh+O0rilYVfpE4+EXi4BeJg18kDn6ROPhF4uAXiYNfJA5+kTiFfL9mJw6dHCUEJM4GNo4FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgKvi/wF0hgFp32a1ZwAAAABJRU5ErkJggg==", "demo_05": "data:image/png;base64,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", "demo_07": "data:image/png;base64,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"}, "dims": {"demo_01": [1250, 438], "demo_02": [1250, 438], "demo_05": [1250, 438], "demo_07": [1250, 438]}};
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const pad = n => String(n).padStart(2,'0');
+
+/* ---------- saved settings (this browser only) ---------- */
+const LS_KEY = 'big-drum-score:v1';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; } catch(e) { saved = {}; }
+function persist(){
+  try {
+    saved.global = {song:S.song, perPage:S.perPage, mode:S.mode, countIn:S.countIn, click:S.click, early:S.early, theme:S.theme};
+    saved.songs = saved.songs || {};
+    saved.songs[S.song] = Object.assign(saved.songs[S.song] || {}, {bpm:S.bpm, rate:S.rate});
+    if (S.offsetTouched) saved.songs[S.song].off = S.offset;
+    localStorage.setItem(LS_KEY, JSON.stringify(saved));
+  } catch(e) {}
+}
+
+/* ---------- state ---------- */
+const g = saved.global || {};
+const S = {
+  song: ORDER.includes(g.song) ? g.song : ORDER[0],
+  measures: [], bpm: 87, offset: 0, rate: 1,
+  perPage: g.perPage || 2, mode: g.mode || 'click',
+  countIn: g.countIn !== false, click: g.click !== false, early: g.early !== false,
+  theme: g.theme || '',
+  loop: false, loopA: 1, loopB: 4,
+  cursor: 0, playing: false,
+  t0: 0, nextN: 0, startIdx: 0,
+  hasAudio: false,
+};
+let ctx = null, schedTimer = null, raf = 0, wakeLock = null;
+let taps = [];
+const audio = $('#audio');
+
+function songMeta(){ return DATA.songs[S.song]; }
+function spb(){ return 60 / S.bpm; }
+function buildMeasures(key){
+  const s = DATA.songs[key];
+  return s.tokens.map((t,i) => ({no:(s.labels && s.labels[i]) || String(i+1), note:(s.notes && s.notes[i]) || '', src:+t.slice(1), rep:t[0]==='R'}));
+}
+function imgFor(m){ return DATA.img[S.song + '_' + pad(m.src)]; }
+
+/* ---------- audio clock + metronome ---------- */
+function ensureCtx(){
+  if (!ctx) {
+    try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) { ctx = null; }
+  }
+  if (ctx && ctx.state !== 'running') { try { ctx.resume(); } catch(e) {} unlockAudio(); }
+}
+// The page keeps time with the system clock. iPad can leave the audio engine paused,
+// so audio time is only used to place the click sounds, never to move the score.
+function clockNow(){ return performance.now()/1000; }
+function audioDelta(){ return (ctx && ctx.state === 'running') ? ctx.currentTime - performance.now()/1000 : null; }
+function unlockAudio(){
+  if (!ctx) return;
+  try {
+    const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
+    s.buffer = b; s.connect(ctx.destination); s.start(0);
+  } catch(e) {}
+}
+function blip(time, accent){
+  if (!ctx) return;
+  const o = ctx.createOscillator(), v = ctx.createGain();
+  o.frequency.value = accent ? 1760 : 1100;
+  v.gain.setValueAtTime(0.0001, time);
+  v.gain.exponentialRampToValueAtTime(accent ? 0.9 : 0.55, time + 0.002);
+  v.gain.exponentialRampToValueAtTime(0.0001, time + 0.06);
+  o.connect(v).connect(ctx.destination);
+  o.start(time); o.stop(time + 0.08);
+}
+function scheduler(){
+  if (!S.playing || S.mode === 'audio') return;
+  const delta = audioDelta();
+  const ahead = clockNow() + 0.12;
+  while (S.t0 + S.nextN * spb() < ahead) {
+    const t = S.t0 + S.nextN * spb();
+    const isCount = S.nextN < 0;
+    if (delta !== null && t >= clockNow() - 0.01 && (S.click || (isCount && S.mode === 'click'))) {
+      blip(t + delta, ((S.nextN % 4) + 4) % 4 === 0);
+    }
+    S.nextN++;
+  }
+}
+
+/* ---------- position ---------- */
+// returns {idx, beat (0-3 float), pre (beats before bar 1 of the start, negative) | null}
+function loopRange(){
+  const n = S.measures.length;
+  let a = Math.max(1, Math.min(n, S.loopA)) - 1, b = Math.max(1, Math.min(n, S.loopB)) - 1;
+  if (b < a) [a,b] = [b,a];
+  return [a,b];
+}
+function wrap(idxRaw){
+  if (!S.loop) return idxRaw;
+  const [a,b] = loopRange();
+  if (idxRaw <= b) return idxRaw;
+  return a + ((idxRaw - a) % (b - a + 1));
+}
+function position(){
+  if (!S.playing) return {idx:S.cursor, beat:0, pre:0, idle:true};
+  let beats;
+  if (S.mode === 'audio') {
+    beats = (audio.currentTime - S.offset) / spb();
+    if (beats < 0) return {idx:0, beat:0, pre:beats};
+    const idxRaw = Math.floor(beats / 4);
+    return {idx: idxRaw, beat: beats - idxRaw*4, pre:0, raw:idxRaw};
+  }
+  beats = (clockNow() - S.t0) / spb();
+  if (beats < 0) return {idx:S.startIdx, beat:0, pre:beats};
+  const idxRaw = S.startIdx + Math.floor(beats / 4);
+  return {idx: wrap(idxRaw), beat: beats - Math.floor(beats/4)*4, pre:0, raw:idxRaw};
+}
+
+/* ---------- transport ---------- */
+function startFrom(idx, t0){
+  ensureCtx();
+  if (S.loop) { const [a,b] = loopRange(); if (idx < a || idx > b) idx = a; }
+  S.startIdx = idx;
+  if (S.mode === 'audio') {
+    if (!S.hasAudio) { toast('請先選擇音檔'); return; }
+    const pre = S.countIn ? 4 * spb() : 0;
+    audio.playbackRate = S.rate;
+    try { audio.preservesPitch = true; audio.webkitPreservesPitch = true; } catch(e) {}
+    const target = Math.max(0, S.offset + idx * 4 * spb() - pre);
+    const seek = () => { try { audio.currentTime = target; } catch(e) {} };
+    if (audio.ended || !audio.paused) { try { audio.pause(); } catch(e) {} }
+    if (audio.readyState >= 1) seek();
+    else audio.addEventListener('loadedmetadata', seek, {once:true});
+    S.pending = true;
+    const done = () => { S.pending = false; updatePlayBtn(); };
+    clearTimeout(S.pendingTimer);
+    S.pendingTimer = setTimeout(done, 4000);
+    const p = audio.play();
+    if (p && p.then) p.then(() => { if (Math.abs(audio.currentTime - target) > 0.3) seek(); done(); })
+                     .catch(() => { done(); S.playing = false; updatePlayBtn(); toast('音樂沒有開始播放，請再按一次開始'); });
+    else done();
+  } else {
+    const lead = (t0 === undefined) ? (0.15 + (S.countIn ? 4 * spb() : 0)) : 0;
+    S.t0 = (t0 === undefined) ? clockNow() + lead : t0;
+    S.nextN = (t0 === undefined) ? (S.countIn ? -4 : 0) : Math.ceil((clockNow() - S.t0) / spb());
+    clearInterval(schedTimer);
+    schedTimer = setInterval(scheduler, 25);
+    scheduler();
+  }
+  S.playing = true;
+  keepAwake(true);
+  updatePlayBtn();
+}
+function stop(reason){
+  if (S.playing) {
+    const p = position();
+    S.cursor = reason === 'end' ? 0 : Math.max(0, Math.min(S.measures.length - 1, p.idx));
+  }
+  S.playing = false;
+  clearInterval(schedTimer);
+  if (!audio.paused) audio.pause();
+  keepAwake(false);
+  updatePlayBtn();
+  render(true);
+}
+function togglePlay(){ if (S.pending) return; S.playing ? stop() : startFrom(S.cursor); }
+function jumpTo(target){
+  const n = S.measures.length;
+  target = Math.max(0, Math.min(n - 1, target));
+  if (S.loop) { const [a,b] = loopRange(); if (target < a || target > b) { S.loop = false; syncLoopUI(); } }
+  if (!S.playing) { S.cursor = target; render(true); return; }
+  if (S.mode === 'audio') {
+    audio.currentTime = Math.max(0, S.offset + target * 4 * spb());
+    return;
+  }
+  const p = position();
+  if (p.pre < 0) { S.startIdx = target; render(true); return; }
+  const d = target - p.raw;   // keep the beat phase, move by whole bars
+  S.t0 -= d * 4 * spb();
+  S.nextN += d * 4;
+  render(true);
+}
+function step(d){ const p = position(); jumpTo(p.idx + d); }
+function updatePlayBtn(){ $('#playBtn').textContent = S.pending ? '準備中…' : (S.playing ? '❚❚ 暫停' : '▶ 開始'); }
+
+async function keepAwake(on){
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch(e) { wakeLock = null; }
+}
+
+/* ---------- rendering ---------- */
+let slots = [], lastKey = '';
+function buildSlots(){
+  $$('#score .slot').forEach(el => el.remove());
+  slots = [];
+  for (let i = 0; i < S.perPage; i++) {
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.innerHTML = '<div class="tag"><b></b><span class="rep"></span></div><div class="pic"><img alt=""></div>';
+    el.addEventListener('click', () => { const i2 = +el.dataset.idx; if (!isNaN(i2)) jumpTo(i2); });
+    $('#score').insertBefore(el, $('#overlay'));
+    slots.push({el, img: el.querySelector('img'), no: el.querySelector('.tag b'), rep: el.querySelector('.tag .rep')});
+  }
+  lastKey = '';
+  layout();
+}
+/* choose how many columns make each measure as large as possible */
+function songAspect(){
+  const a = S.measures.map(m => { const d = DATA.dims[S.song + '_' + pad(m.src)]; return d ? d[0] / d[1] : 3; }).sort((x,y)=>x-y);
+  return a.length ? a[Math.floor(a.length / 2)] : 3;
+}
+function layout(){
+  const main = $('#score'), N = S.perPage;
+  const W = main.clientWidth - 32, H = main.clientHeight - 24, gap = 10, asp = songAspect();
+  let best = 1, bestH = -1;
+  for (let c = 1; c <= N; c++) {
+    const r = Math.ceil(N / c);
+    const iw = (W - gap * (c - 1)) / c - 34, ih = (H - gap * (r - 1)) / r - 22;
+    const h = Math.min(ih, iw / asp);
+    if (h > bestH + 2) { bestH = h; best = c; }
+  }
+  const rows = Math.ceil(N / best);
+  main.style.gridTemplateColumns = 'repeat(' + best + ', minmax(0,1fr))';
+  main.style.gridTemplateRows = 'repeat(' + rows + ', minmax(0,1fr))';
+}
+window.addEventListener('resize', () => layout());
+function nextIdx(idx){
+  if (S.loop) { const [a,b] = loopRange(); if (idx === b) return a; }
+  return idx + 1;
+}
+function render(force){
+  const n = S.measures.length;
+  const p = position();
+  if (S.playing && S.mode !== 'audio' && !S.loop && p.raw !== undefined && p.raw >= n) { stop('end'); toast('練習完成，已回到開頭'); return; }
+  if (S.playing && S.mode === 'audio' && S.loop && p.raw !== undefined) {
+    const [a,b] = loopRange();
+    if (p.raw > b) { audio.currentTime = Math.max(0, S.offset + a * 4 * spb()); return; }
+  }
+  const idx = Math.max(0, Math.min(n - 1, p.idx));
+  const beatI = Math.floor(p.beat);
+  const N = S.perPage;
+  let list = [];
+  if (S.early) {
+    // each box keeps its place; a box you have finished is refilled with an upcoming measure,
+    // so the current measure and the next N-1 measures are always on screen
+    const seq = [idx];
+    while (seq.length < N) { const nx = nextIdx(seq[seq.length - 1]); if (nx >= n || seq.includes(nx)) break; seq.push(nx); }
+    list = new Array(N).fill(null);
+    let ok = true;
+    for (const m of seq) { const s = m % N; if (list[s] !== null) { ok = false; break; } list[s] = m; }
+    if (!ok) { list = new Array(N).fill(null); seq.forEach((m, i) => list[i] = m); }
+  } else {
+    const p0 = Math.floor(idx / N) * N;
+    for (let j = 0; j < N; j++) list.push(p0 + j < n ? p0 + j : null);
+  }
+  const key = [S.song, N, list.join(','), idx, beatI, p.pre < 0 ? Math.floor(p.pre) : 'x', S.playing, S.theme].join('|');
+  if (!force && key === lastKey) return;
+  lastKey = key;
+
+  slots.forEach((s, j) => {
+    const mi = list[j];
+    const m = mi === null ? null : S.measures[mi];
+    if (!m) { s.el.classList.add('empty'); s.el.dataset.idx = ''; return; }
+    s.el.classList.remove('empty');
+    s.el.dataset.idx = mi;
+    const src = imgFor(m);
+    if (s.img.dataset.src !== src) { s.img.src = src; s.img.dataset.src = src; }
+    s.img.alt = '第 ' + m.no + ' 小節鼓譜';
+    s.no.textContent = m.no;
+    s.rep.textContent = m.rep ? '反覆記號：照第 ' + m.src + ' 小節打' : m.note;
+    const isNow = mi === idx;
+    const wrapped = S.early && mi > idx && j < list.indexOf(idx);
+    s.el.classList.toggle('wrapped', wrapped);
+    if (wrapped) s.rep.textContent = (s.rep.textContent ? s.rep.textContent + '　' : '') + '↻ 接在最後一格之後';
+    s.el.classList.toggle('now', isNow);
+    s.el.classList.toggle('later', !isNow);
+  });
+
+  const ov = $('#overlay');
+  if (S.playing && p.pre < 0) {
+    ov.hidden = false;
+    if (S.mode !== 'audio' || p.pre >= -4) { $('#ovSmall').textContent = '預備'; $('#ovBig').textContent = Math.max(1, 5 + Math.floor(p.pre)); }
+    else { $('#ovSmall').textContent = '前奏中'; $('#ovBig').textContent = '…'; }
+  } else ov.hidden = true;
+
+  $$('#beatDots .beat').forEach((d, k) => d.classList.toggle('on', S.playing && p.pre >= 0 && k === beatI));
+  $('#whereNo').textContent = S.measures[idx] ? S.measures[idx].no : idx + 1;
+  $('#whereTotal').textContent = n;
+}
+function loop(){ render(false); raf = requestAnimationFrame(loop); }
+
+/* ---------- UI wiring ---------- */
+function toast(msg){
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2600);
+}
+function syncBpmUI(){
+  $('#bpmOut').textContent = Math.round(S.bpm);
+  $('#whereBpm').textContent = Math.round(S.mode === 'audio' ? S.bpm * S.rate : S.bpm);
+}
+function setBpm(v){
+  v = Math.max(30, Math.min(240, Math.round(v)));
+  if (S.playing && S.mode !== 'audio') {
+    const beats = (clockNow() - S.t0) / spb();
+    S.bpm = v;
+    S.t0 = clockNow() - beats * spb();
+    S.nextN = Math.ceil(beats + 0.001);
+  } else S.bpm = v;
+  syncBpmUI(); persist();
+}
+function syncLoopUI(){
+  $('#loopBtn').setAttribute('aria-pressed', S.loop);
+  $('#loopA').value = S.loopA; $('#loopB').value = S.loopB;
+  $('#loopA').max = $('#loopB').max = S.measures.length;
+}
+function syncModeUI(){
+  $$('#modeSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
+  $('#tapPanel').hidden = S.mode !== 'tap';
+  $('#audioPanel').hidden = S.mode !== 'audio';
+  $('#rateSeg').hidden = S.mode !== 'audio';
+  $('#bpmGroup').hidden = S.mode === 'audio';
+  $('#clickBtn').hidden = S.mode === 'audio';
+  $('#countBtn').textContent = S.mode === 'audio' ? '提前一節' : '預備拍';
+  $$('#rateSeg button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === S.rate));
+  $('#offOut').textContent = S.offset.toFixed(2);
+  syncBpmUI();
+}
+function syncToggles(){
+  $('#countBtn').setAttribute('aria-pressed', S.countIn);
+  $('#clickBtn').setAttribute('aria-pressed', S.click);
+  $('#earlyBtn').setAttribute('aria-pressed', S.early);
+  $$('#perPage button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.n === S.perPage));
+  if (S.theme) document.documentElement.dataset.theme = S.theme;
+  $('#themeBtn').textContent = (S.theme === 'dark') ? '淺色' : '深色';
+}
+function selectSong(k){
+  if (!k || !DATA.songs[k]) k = ORDER[0];
+  if (!k) return;
+  if (S.playing) stop();
+  S.song = k;
+  S.measures = buildMeasures(k);
+  const ss = (saved.songs || {})[k] || {};
+  S.bpm = ss.bpm || songMeta().bpm;
+  S.offset = (typeof ss.off === 'number') ? ss.off : (songMeta().offset || 0);
+  S.offsetTouched = false;
+  S.rate = ss.rate || 1;
+  S.cursor = 0; S.loop = false; S.loopA = 1; S.loopB = Math.min(4, S.measures.length);
+  $('#songSel').value = k;
+  S.hasAudio = false; try { if (audio.src && audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src); } catch(e) {}
+  audio.removeAttribute('src'); try { audio.load(); } catch(e) {} $('#fileName').textContent = '沒有音檔';
+  if (songMeta().audio) { setAudioSrc(songMeta().audio, '內建音樂'); if (S.mode !== 'audio') { S.mode = 'audio'; } }
+  else if (S.mode === 'audio') { S.mode = 'click'; }
+  loadAudioBlob(k);
+  syncLoopUI(); syncModeUI(); persist(); layout(); render(true);
+}
+
+/* tap-to-sync for outside music */
+function onTap(){
+  ensureCtx();
+  const now = clockNow();
+  if (taps.length && now - taps[taps.length - 1] > 2.5) taps = [];
+  if (taps.length >= 4) taps = [];
+  taps.push(now);
+  $$('#tapDots i').forEach((d, i) => d.classList.toggle('on', i < taps.length));
+  if (S.playing && taps.length === 1) stop();
+  if (taps.length === 4) {
+    const iv = (taps[3] - taps[0]) / 3;
+    // predicted downbeat of bar 1 = one beat after the 4th tap, averaged over all four taps
+    let sum = 0;
+    for (let i = 0; i < 4; i++) sum += taps[i] + (4 - i) * spb();
+    const t0 = sum / 4;
+    const idx = S.cursor;
+    S.startIdx = idx;
+    startFrom(idx, t0);
+    const tapBpm = Math.round(60 / iv);
+    const b = $('#tapBpmBtn');
+    if (Math.abs(tapBpm - S.bpm) / S.bpm > 0.06) {
+      b.hidden = false; b.textContent = '你點的速度約 ♩=' + tapBpm + '，改用這個速度';
+      b.dataset.bpm = tapBpm;
+    } else b.hidden = true;
+    setTimeout(() => { $$('#tapDots i').forEach(d => d.classList.remove('on')); }, 600);
+  }
+}
+
+/* audio file, remembered per song in this browser */
+let db = null;
+async function saveAudioBlob(k, file){
+  try { if (!db) await openDB(); if (!db) return;
+    db.transaction('audio', 'readwrite').objectStore('audio').put({blob:file, name:file.name}, k);
+  } catch(e) {}
+}
+async function loadAudioBlob(k){
+  try { if (!db) await openDB(); if (!db) return;
+    const r = db.transaction('audio').objectStore('audio').get(k);
+    r.onsuccess = () => { if (r.result && S.song === k) setAudio(r.result.blob, r.result.name, true); };
+  } catch(e) {}
+}
+// built-in music lives in its own file next to the page and only loads for the chosen song
+function setAudioSrc(url, name){
+  try { if (audio.src && audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src); } catch(e) {}
+  audio.src = url;
+  S.hasAudio = true;
+  try { audio.load(); } catch(e) {}
+  $('#fileName').textContent = name;
+  const song = S.song;
+  try {
+    fetch(url).then(r => r.ok ? r.blob() : null).then(b => {
+      if (!b || S.song !== song || S.playing || S.pending) return;
+      audio.src = URL.createObjectURL(b);
+      try { audio.load(); } catch(e) {}
+    }).catch(() => {});
+  } catch(e) {}
+}
+function setAudio(blob, name, remembered){
+  try { if (audio.src && audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src); } catch(e) {}
+  audio.src = URL.createObjectURL(blob);
+  S.hasAudio = true;
+  try { audio.load(); } catch(e) {}
+  $('#fileName').textContent = name + (remembered ? '（已記住）' : '');
+}
+
+/* events */
+$('#playBtn').addEventListener('click', togglePlay);
+$('#prevBtn').addEventListener('click', () => step(-1));
+$('#nextBtn').addEventListener('click', () => step(1));
+$('#homeBtn').addEventListener('click', () => { if (S.playing) stop(); S.cursor = S.loop ? loopRange()[0] : 0; render(true); });
+$('#collapseBtn').addEventListener('click', () => {
+  const f = $('#foot'); f.classList.toggle('collapsed');
+  const dots = $('#beatDots');
+  if (f.classList.contains('collapsed')) $('.transport').insertBefore(dots, $('.transport .where'));
+  else $('#commonPanel').appendChild(dots);
+  $('#collapseBtn').textContent = f.classList.contains('collapsed') ? '展開' : '收起';
+  layout();
+});
+$$('#perPage button').forEach(b => b.addEventListener('click', () => { S.perPage = +b.dataset.n; syncToggles(); buildSlots(); render(true); persist(); }));
+$$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+  if (S.playing) stop();
+  S.mode = b.dataset.mode;
+  if (S.mode === 'tap') S.click = false;
+  if (S.mode === 'click') S.click = true;
+  syncModeUI(); syncToggles(); persist();
+}));
+$$('[data-bpm]').forEach(b => { if (b.id !== 'tapBpmBtn') b.addEventListener('click', () => setBpm(S.bpm + (+b.dataset.bpm))); });
+$('#bpmReset').addEventListener('click', () => setBpm(songMeta().bpm));
+$$('#rateSeg button').forEach(b => b.addEventListener('click', () => {
+  S.rate = +b.dataset.rate; audio.playbackRate = S.rate; syncModeUI(); persist();
+}));
+$('#countBtn').addEventListener('click', () => { S.countIn = !S.countIn; syncToggles(); persist(); });
+$('#clickBtn').addEventListener('click', () => { S.click = !S.click; syncToggles(); persist(); ensureCtx(); });
+$('#earlyBtn').addEventListener('click', () => { S.early = !S.early; syncToggles(); persist(); });
+$('#loopBtn').addEventListener('click', () => { S.loop = !S.loop; syncLoopUI(); if (S.loop && !S.playing) S.cursor = loopRange()[0]; render(true); });
+$('#loopA').addEventListener('change', e => { S.loopA = +e.target.value || 1; render(true); });
+$('#loopB').addEventListener('change', e => { S.loopB = +e.target.value || 1; render(true); });
+$('#loopPageBtn').addEventListener('click', () => {
+  const i0 = position().idx;
+  S.loopA = i0 + 1; S.loopB = Math.min(S.measures.length, i0 + S.perPage);
+  S.loop = true; syncLoopUI(); if (!S.playing) S.cursor = i0; render(true);
+});
+$('#tapBtn').addEventListener('pointerdown', e => { e.preventDefault(); onTap(); });
+$('#tapBpmBtn').addEventListener('click', e => { setBpm(+e.currentTarget.dataset.bpm); e.currentTarget.hidden = true; });
+$$('[data-nudge]').forEach(b => b.addEventListener('click', () => { if (S.playing && S.mode !== 'audio') S.t0 += +b.dataset.nudge; }));
+$$('[data-off]').forEach(b => b.addEventListener('click', () => {
+  S.offset = Math.max(0, +(S.offset + +b.dataset.off).toFixed(2)); S.offsetTouched = true; syncModeUI(); persist();
+}));
+$('#markBtn').addEventListener('click', () => {
+  if (!S.hasAudio) { toast('請先選擇音檔'); return; }
+  if (audio.paused) { audio.currentTime = 0; audio.playbackRate = S.rate; audio.play().catch(()=>{}); toast('音樂開始了，聽到第 1 小節第 1 拍時再點一次'); return; }
+  S.offset = Math.max(0, +(audio.currentTime - 0.05).toFixed(2));
+  S.offsetTouched = true;
+  syncModeUI(); persist();
+  toast('已記下：第 1 小節從 ' + S.offset.toFixed(2) + ' 秒開始');
+  if (!S.playing) { S.playing = true; S.startIdx = 0; keepAwake(true); updatePlayBtn(); }
+});
+$('#fileIn').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  if (S.playing) stop();
+  setAudio(f, f.name, false); saveAudioBlob(S.song, f);
+  toast(songMeta().offset ? '音檔已載入，起點已設好，按開始就能練' : '音檔已載入，接著按「聽到第 1 小節時點這裡」對齊起點');
+});
+audio.addEventListener('ended', () => { if (S.playing) { stop('end'); toast('音樂結束，已回到開頭'); } });
+$('#themeBtn').addEventListener('click', () => {
+  const dark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  S.theme = dark ? 'light' : 'dark'; syncToggles(); persist(); render(true);
+});
+$('#fsBtn').addEventListener('click', () => {
+  const el = document.documentElement;
+  try {
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else if (fn) { const r = fn.call(el); if (r && r.catch) r.catch(() => toast('這個畫面不支援全螢幕')); }
+    else toast('這個畫面不支援全螢幕');
+  } catch(e) { toast('這個畫面不支援全螢幕'); }
+});
+// Bluetooth page-turner pedals send arrow / page keys
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (['ArrowRight','ArrowDown','PageDown'].includes(e.key)) { e.preventDefault(); step(1); }
+  else if (['ArrowLeft','ArrowUp','PageUp'].includes(e.key)) { e.preventDefault(); step(-1); }
+  else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!$('#metro').hidden) { M.running ? mStop() : mStart(); } else togglePlay(); }
+});
+
+/* ---------- pure metronome ---------- */
+const M = Object.assign({bpm:100, beats:4, sub:1, accent:true}, (saved.metro || {}));
+M.running = false; M.t0 = 0; M.n = 0; M.timer = null; M.taps = [];
+function mSave(){ try { saved.metro = {bpm:M.bpm, beats:M.beats, sub:M.sub, accent:M.accent}; localStorage.setItem(LS_KEY, JSON.stringify(saved)); } catch(e) {} }
+function mTick(time, kind){
+  if (!ctx) return;
+  const o = ctx.createOscillator(), v = ctx.createGain();
+  o.frequency.value = kind === 2 ? 1760 : kind === 1 ? 1100 : 800;
+  const peak = kind === 2 ? 0.9 : kind === 1 ? 0.6 : 0.25;
+  v.gain.setValueAtTime(0.0001, time);
+  v.gain.exponentialRampToValueAtTime(peak, time + 0.002);
+  v.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
+  o.connect(v).connect(ctx.destination); o.start(time); o.stop(time + 0.07);
+}
+function mStep(){ return 60 / M.bpm / M.sub; }
+function mSched(){
+  if (!M.running) return;
+  const delta = audioDelta(), ahead = clockNow() + 0.12;
+  while (M.t0 + M.n * mStep() < ahead) {
+    const t = M.t0 + M.n * mStep();
+    const perBar = M.beats * M.sub, k = ((M.n % perBar) + perBar) % perBar;
+    const kind = k === 0 && M.accent ? 2 : (k % M.sub === 0 ? 1 : 0);
+    if (delta !== null && t >= clockNow() - 0.01) mTick(t + delta, kind);
+    M.n++;
+  }
+}
+function mBuildBeats(){
+  const box = $('#mBeats'); box.innerHTML = '';
+  for (let i = 0; i < M.beats; i++) {
+    const d = document.createElement('div');
+    d.className = 'm-beat' + (i === 0 && M.accent ? ' first' : '');
+    d.textContent = i + 1; box.appendChild(d);
+  }
+}
+function mSync(){
+  $('#mBpm').textContent = M.bpm; $('#mSlider').value = M.bpm;
+  $$('#mBeatSeg button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mbeats === M.beats));
+  $$('#mSubSeg button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.msub === M.sub));
+  $('#mAccent').setAttribute('aria-pressed', M.accent);
+  $('#mPlay').textContent = M.running ? '❚❚ 停止' : '▶ 開始';
+  mBuildBeats();
+}
+function mSetBpm(v){
+  v = Math.max(30, Math.min(250, Math.round(v)));
+  if (M.running) { const pos = (clockNow() - M.t0) / mStep(); const old = mStep(); M.bpm = v; M.t0 = clockNow() - pos * mStep(); M.n = Math.ceil(pos + 0.001); }
+  else M.bpm = v;
+  $('#mBpm').textContent = M.bpm; $('#mSlider').value = M.bpm; mSave();
+}
+function mSetGrid(beats, sub){
+  // keep the click running smoothly: restart counting from the next downbeat-free point
+  const wasRunning = M.running;
+  if (wasRunning) mStop();
+  if (beats) M.beats = beats; if (sub) M.sub = sub;
+  mSync(); mSave();
+  if (wasRunning) mStart();
+}
+function mStart(){
+  ensureCtx();
+  if (S.playing) stop();
+  M.running = true; M.t0 = clockNow() + 0.12; M.n = 0;
+  clearInterval(M.timer); M.timer = setInterval(mSched, 25); mSched();
+  keepAwake(true); mSync();
+}
+function mStop(){ M.running = false; clearInterval(M.timer); keepAwake(false); mSync(); }
+function mFrame(){
+  if (M.running && !$('#metro').hidden) {
+    const beatsF = (clockNow() - M.t0) / (60 / M.bpm);
+    const cur = beatsF < 0 ? -1 : Math.floor(beatsF) % M.beats;
+    $$('#mBeats .m-beat').forEach((d, i) => d.classList.toggle('on', i === cur));
+  } else $$('#mBeats .m-beat.on').forEach(d => d.classList.remove('on'));
+  requestAnimationFrame(mFrame);
+}
+$('#metroBtn').addEventListener('click', () => {
+  const on = $('#metro').hidden;
+  if (on && S.playing) stop();
+  if (!on && M.running) mStop();
+  $('#metro').hidden = !on;
+  document.body.classList.toggle('m-on', on);
+  $('#metroBtn').setAttribute('aria-pressed', on);
+  $('#metroBtn').textContent = on ? '回到鼓譜' : '節拍器';
+  $('.songpick').style.visibility = on ? 'hidden' : '';
+  $('.view .lbl').style.visibility = $('#perPage').style.visibility = on ? 'hidden' : '';
+  if (!on) layout();
+});
+$$('[data-mb]').forEach(b => b.addEventListener('click', () => mSetBpm(M.bpm + (+b.dataset.mb))));
+$('#mSlider').addEventListener('input', e => mSetBpm(+e.target.value));
+$$('#mBeatSeg button').forEach(b => b.addEventListener('click', () => mSetGrid(+b.dataset.mbeats, 0)));
+$$('#mSubSeg button').forEach(b => b.addEventListener('click', () => mSetGrid(0, +b.dataset.msub)));
+$('#mAccent').addEventListener('click', () => { M.accent = !M.accent; mSync(); mSave(); });
+$('#mPlay').addEventListener('click', () => M.running ? mStop() : mStart());
+$('#mTap').addEventListener('pointerdown', e => {
+  e.preventDefault(); ensureCtx();
+  const now = clockNow();
+  if (M.taps.length && now - M.taps[M.taps.length - 1] > 2) M.taps = [];
+  M.taps.push(now); if (M.taps.length > 6) M.taps.shift();
+  if (M.taps.length >= 3) {
+    const iv = (M.taps[M.taps.length - 1] - M.taps[0]) / (M.taps.length - 1);
+    mSetBpm(60 / iv); $('#mTapHint').textContent = '量到 ♩ = ' + M.bpm;
+  } else $('#mTapHint').textContent = '再點 ' + (3 - M.taps.length) + ' 下';
+});
+mSync(); mFrame();
+
+/* ---------- song library kept in this browser ---------- */
+const DB_NAME = 'big-drum-score';
+function openDB(){
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        ['audio','songs','images','pages'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); });
+      };
+      r.onsuccess = () => { db = r.result; res(db); };
+      r.onerror = () => res(null);
+    } catch(e) { res(null); }
+  });
+}
+function idb(store, mode, fn){
+  return new Promise(async (res, rej) => {
+    if (!db) await openDB();
+    if (!db) { rej(new Error('這個瀏覽器不能存資料')); return; }
+    const tx = db.transaction(store, mode), st = tx.objectStore(store);
+    let out; try { out = fn(st); } catch(e) { rej(e); return; }
+    tx.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+const idbGet = (s, k) => idb(s, 'readonly', st => st.get(k));
+const idbPut = (s, k, v) => idb(s, 'readwrite', st => st.put(v, k));
+const idbDel = (s, k) => idb(s, 'readwrite', st => st.delete(k));
+const idbAllKeys = s => idb(s, 'readonly', st => st.getAllKeys());
+async function idbDelPrefix(store, prefix){
+  const keys = await idbAllKeys(store);
+  await idb(store, 'readwrite', st => keys.filter(k => String(k).startsWith(prefix)).forEach(k => st.delete(k)));
+}
+
+const urls = {};
+function busy(msg){ const b = $('#busy'); if (msg) { b.textContent = msg; b.hidden = false; } else b.hidden = true; }
+
+async function loadSongIntoData(rec){
+  const id = rec.id;
+  Object.keys(DATA.img).filter(k => k.startsWith(id + '_')).forEach(k => { try { URL.revokeObjectURL(DATA.img[k]); } catch(e) {} delete DATA.img[k]; });
+  for (const t of rec.tokens) {
+    if (t[0] !== 'I') continue;
+    const key = id + '_' + pad(+t.slice(1));
+    const blob = await idbGet('images', key);
+    if (blob) DATA.img[key] = URL.createObjectURL(blob);
+  }
+  Object.assign(DATA.dims, rec.dims || {});
+  DATA.songs[id] = {title: rec.title, bpm: rec.bpm, tokens: rec.tokens};
+  if (!DATA.order.includes(id)) DATA.order.push(id);
+}
+async function loadLibrary(){
+  let keys = [];
+  try { keys = await idbAllKeys('songs'); } catch(e) { keys = []; }
+  const recs = [];
+  for (const k of keys) { const r = await idbGet('songs', k); if (r) recs.push(r); }
+  recs.sort((a,b) => (a.created || 0) - (b.created || 0));
+  for (const r of recs) await loadSongIntoData(r);
+  addDemo();
+}
+function addDemo(){
+  if (DATA.songs.demo) return;
+  DATA.songs.demo = DEMO.song;
+  Object.assign(DATA.img, DEMO.img); Object.assign(DATA.dims, DEMO.dims);
+  DATA.order.push('demo');
+}
+
+function buildSongButtons(){
+  const sel = $('#songSel'); sel.innerHTML = '';
+  ORDER.forEach(k => { const o = document.createElement('option'); o.value = k; o.textContent = DATA.songs[k].title; sel.appendChild(o); });
+}
+
+/* ----- library screen ----- */
+function showLib(on){
+  if (on && S.playing) stop();
+  if (on && typeof M !== 'undefined' && M.running) mStop();
+  $('#lib').hidden = !on;
+  document.body.classList.toggle('lib-on', on);
+  if (on) renderLib(); else layout();
+}
+function renderLib(){
+  const ul = $('#libList'); ul.innerHTML = '';
+  const mine = ORDER.filter(k => k !== 'demo');
+  if (!mine.length) {
+    const li = document.createElement('li'); li.className = 'empty';
+    li.textContent = '還沒有自己的曲目。按「＋ 新增曲目」，把紙本鼓譜拍照或匯入 PDF 就能開始。';
+    ul.appendChild(li);
+  }
+  ORDER.forEach(k => {
+    const s = DATA.songs[k], li = document.createElement('li');
+    li.innerHTML = '<span class="t"></span><span class="m"></span>';
+    li.querySelector('.t').textContent = s.title;
+    li.querySelector('.m').textContent = '♩=' + s.bpm + '・' + s.tokens.length + ' 小節' + (k === 'demo' ? '・示範' : '');
+    const play = document.createElement('button'); play.textContent = '練習';
+    play.addEventListener('click', () => { showLib(false); selectSong(k); });
+    li.appendChild(play);
+    if (k !== 'demo') {
+      const ed = document.createElement('button'); ed.textContent = '編輯';
+      ed.addEventListener('click', () => openEditor(k));
+      const del = document.createElement('button'); del.textContent = '刪除'; del.className = 'danger';
+      del.addEventListener('click', () => askDelete(k, del));
+      li.append(ed, del);
+    }
+    ul.appendChild(li);
+  });
+}
+function askDelete(k, btn){
+  if (btn.dataset.armed) { deleteSong(k); return; }
+  btn.dataset.armed = '1'; btn.textContent = '再按一次確定刪除';
+  setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '刪除'; } }, 3000);
+}
+async function deleteSong(k){
+  try {
+    await idbDel('songs', k); await idbDel('audio', k);
+    await idbDelPrefix('images', k + '_'); await idbDelPrefix('pages', k + '_');
+  } catch(e) {}
+  delete DATA.songs[k];
+  const i = DATA.order.indexOf(k); if (i >= 0) DATA.order.splice(i, 1);
+  buildSongButtons();
+  if (S.song === k) selectSong(ORDER[0]);
+  renderLib(); toast('已刪除');
+}
+
+/* ----- backup ----- */
+const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+const dataURLToBlob = async u => (await fetch(u)).blob();
+async function exportAll(){
+  busy('正在打包備份…');
+  try {
+    const out = {app:'big-drum-score', version:1, songs:[]};
+    const keys = await idbAllKeys('songs');
+    for (const k of keys) {
+      const rec = await idbGet('songs', k), pack = {rec, images:{}, pages:{}, audio:null};
+      for (const ik of (await idbAllKeys('images')).filter(x => String(x).startsWith(k + '_'))) pack.images[ik] = await blobToDataURL(await idbGet('images', ik));
+      for (const pk of (await idbAllKeys('pages')).filter(x => String(x).startsWith(k + '_'))) pack.pages[pk] = await blobToDataURL(await idbGet('pages', pk));
+      const a = await idbGet('audio', k);
+      if (a && a.blob) pack.audio = {name: a.name, data: await blobToDataURL(a.blob)};
+      pack.settings = (saved.songs || {})[k] || null;
+      out.songs.push(pack);
+    }
+    const blob = new Blob([JSON.stringify(out)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '大字鼓譜備份-' + new Date().toISOString().slice(0,10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('已匯出 ' + out.songs.length + ' 首曲目');
+  } catch(e) { toast('匯出失敗：' + e.message); }
+  busy();
+}
+async function importBackup(file){
+  busy('正在匯入備份…');
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'big-drum-score') throw new Error('這不是大字鼓譜的備份檔');
+    for (const p of data.songs) {
+      const k = p.rec.id;
+      await idbDelPrefix('images', k + '_'); await idbDelPrefix('pages', k + '_');
+      for (const [ik, u] of Object.entries(p.images)) await idbPut('images', ik, await dataURLToBlob(u));
+      for (const [pk, u] of Object.entries(p.pages)) await idbPut('pages', pk, await dataURLToBlob(u));
+      if (p.audio) await idbPut('audio', k, {blob: await dataURLToBlob(p.audio.data), name: p.audio.name});
+      if (p.settings) { saved.songs = saved.songs || {}; saved.songs[k] = p.settings; }
+      await idbPut('songs', k, p.rec);
+      await loadSongIntoData(p.rec);
+    }
+    try { localStorage.setItem(LS_KEY, JSON.stringify(saved)); } catch(e) {}
+    buildSongButtons(); renderLib();
+    toast('已匯入 ' + data.songs.length + ' 首曲目');
+  } catch(e) { toast('匯入失敗：' + e.message); }
+  busy();
+}
+
+/* ----- editor ----- */
+const ED = {id:null, pages:[], cur:0, seq:[], sel:-1, zoom:1, mode:'draw', drag:null};
+// seq item: {type:'box', page, x, y, w, h} in page pixels, or {type:'rep', of: n} (1-based position)
+async function openEditor(id){
+  ED.id = id || ('s' + Date.now().toString(36));
+  ED.pages = []; ED.seq = []; ED.sel = -1; ED.cur = 0; ED.zoom = 1;
+  $('#edTitle').value = ''; $('#edBpm').value = 90;
+  if (id) {
+    busy('載入中…');
+    const rec = await idbGet('songs', id);
+    $('#edTitle').value = rec.title; $('#edBpm').value = rec.bpm;
+    for (let i = 0; i < rec.pageCount; i++) {
+      const b = await idbGet('pages', id + '_p' + i);
+      if (b) ED.pages.push(await pageFromBlob(b));
+    }
+    ED.seq = JSON.parse(JSON.stringify(rec.seq || []));
+    busy();
+  }
+  $('#ed').hidden = false;
+  edRender();
+}
+function pageFromBlob(blob){
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => res({blob, url, w: im.naturalWidth, h: im.naturalHeight, img: im});
+    im.onerror = () => rej(new Error('圖片讀不出來'));
+    im.src = url;
+  });
+}
+async function shrinkImage(file, maxW){
+  const p = await pageFromBlob(file);
+  if (p.w <= maxW) return p;
+  const c = document.createElement('canvas'); c.width = maxW; c.height = Math.round(p.h * maxW / p.w);
+  c.getContext('2d').drawImage(p.img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(p.url);
+  const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  return pageFromBlob(b);
+}
+let pdfjsReady = null;
+function loadPdfJs(){
+  if (!pdfjsReady) pdfjsReady = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; res(window.pdfjsLib); };
+    s.onerror = () => { pdfjsReady = null; rej(new Error('PDF 工具載入失敗，請確認有連上網路')); };
+    document.head.appendChild(s);
+  });
+  return pdfjsReady;
+}
+async function pdfToPages(file){
+  const lib = await loadPdfJs();
+  const pdf = await lib.getDocument({data: await file.arrayBuffer()}).promise;
+  const out = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    busy('正在讀取 PDF 第 ' + i + ' / ' + pdf.numPages + ' 頁…');
+    const page = await pdf.getPage(i), v1 = page.getViewport({scale: 1});
+    const vp = page.getViewport({scale: Math.min(3, 2000 / v1.width)});
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: g, viewport: vp}).promise;
+    out.push(await pageFromBlob(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9))));
+  }
+  return out;
+}
+async function addFiles(files){
+  try {
+    for (const f of files) {
+      busy('正在讀取 ' + f.name + '…');
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) ED.pages.push(...await pdfToPages(f));
+      else ED.pages.push(await shrinkImage(f, 2400));
+    }
+    ED.cur = ED.pages.length - 1;
+  } catch(e) { toast(e.message || '讀取失敗'); }
+  busy(); edRender();
+}
+function seqLabel(i){ const it = ED.seq[i]; return it.type === 'rep' ? (i + 1) + '＝' + it.of : String(i + 1); }
+function edRender(){
+  const th = $('#edThumbs'); th.innerHTML = '';
+  ED.pages.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.setAttribute('aria-pressed', i === ED.cur); b.setAttribute('aria-label', '第 ' + (i + 1) + ' 頁');
+    b.innerHTML = '<img alt=""><span>' + (i + 1) + '</span>'; b.querySelector('img').src = p.url;
+    b.addEventListener('click', () => { ED.cur = i; edRender(); });
+    th.appendChild(b);
+  });
+  const p = ED.pages[ED.cur], img = $('#edImg');
+  $('#edCanvas').style.width = (100 * ED.zoom) + '%';
+  if (p) { if (img.src !== p.url) img.src = p.url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+  const bx = $('#edBoxes'); bx.innerHTML = '';
+  if (p) ED.seq.forEach((it, i) => {
+    if (it.type !== 'box' || it.page !== ED.cur) return;
+    const d = document.createElement('div'); d.className = 'box' + (i === ED.sel ? ' sel' : '');
+    d.style.left = (it.x / p.w * 100) + '%'; d.style.top = (it.y / p.h * 100) + '%';
+    d.style.width = (it.w / p.w * 100) + '%'; d.style.height = (it.h / p.h * 100) + '%';
+    d.innerHTML = '<b>' + (i + 1) + '</b>'; bx.appendChild(d);
+  });
+  const sq = $('#edSeq'); sq.innerHTML = '';
+  if (!ED.seq.length) sq.innerHTML = '<span class="none">框好的小節會依序列在這裡</span>';
+  ED.seq.forEach((it, i) => {
+    const b = document.createElement('button'); b.textContent = seqLabel(i);
+    if (it.type === 'rep') b.className = 'rep';
+    b.setAttribute('aria-pressed', i === ED.sel);
+    b.addEventListener('click', () => { ED.sel = ED.sel === i ? -1 : i; if (ED.sel >= 0 && ED.seq[i].type === 'box') ED.cur = ED.seq[i].page; edRender(); });
+    sq.appendChild(b);
+  });
+  if (ED.sel >= 0) { const s = sq.children[ED.sel]; if (s) s.scrollIntoView({block:'nearest', inline:'nearest'}); }
+  $$('#edMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.edmode === ED.mode));
+  $('#edStage').classList.toggle('draw', ED.mode === 'draw');
+  $('#edHint').textContent = !ED.pages.length ? '先按「＋ 加入譜面」，拍照或選 PDF。'
+    : ED.sel >= 0 ? '已選取第 ' + (ED.sel + 1) + ' 格。接著框的小節會插在它後面；按「刪除選取」可以刪掉它。'
+    : '用手指在譜上依序把每一小節框起來（從小節線框到小節線）。遇到反覆記號，按「重複上一小節」或「照第幾小節」加入。';
+}
+function edInsert(item){
+  const at = ED.sel >= 0 ? ED.sel + 1 : ED.seq.length;
+  ED.seq.splice(at, 0, item);
+  // later repeat references shift by one when an item is inserted before them
+  ED.seq.forEach((it, i) => { if (i > at && it.type === 'rep' && it.of > at) it.of += 1; });
+  ED.sel = ED.sel >= 0 ? at : -1;
+  edRender();
+  const last = $('#edSeq').lastElementChild; if (ED.sel < 0 && last) last.scrollIntoView({block:'nearest', inline:'end'});
+}
+function edPoint(e){
+  const r = $('#edImg').getBoundingClientRect(), p = ED.pages[ED.cur];
+  return {x: Math.max(0, Math.min(p.w, (e.clientX - r.left) / r.width * p.w)), y: Math.max(0, Math.min(p.h, (e.clientY - r.top) / r.height * p.h))};
+}
+$('#edStage').addEventListener('pointerdown', e => {
+  if (ED.mode !== 'draw' || !ED.pages[ED.cur]) return;
+  e.preventDefault(); $('#edStage').setPointerCapture(e.pointerId);
+  ED.drag = {a: edPoint(e), b: edPoint(e)};
+});
+$('#edStage').addEventListener('pointermove', e => {
+  if (!ED.drag) return;
+  ED.drag.b = edPoint(e);
+  const p = ED.pages[ED.cur], d = $('#edDraft'), x = Math.min(ED.drag.a.x, ED.drag.b.x), y = Math.min(ED.drag.a.y, ED.drag.b.y);
+  d.hidden = false;
+  d.style.left = (x / p.w * 100) + '%'; d.style.top = (y / p.h * 100) + '%';
+  d.style.width = (Math.abs(ED.drag.b.x - ED.drag.a.x) / p.w * 100) + '%'; d.style.height = (Math.abs(ED.drag.b.y - ED.drag.a.y) / p.h * 100) + '%';
+});
+function edEnd(){
+  if (!ED.drag) return;
+  const {a, b} = ED.drag; ED.drag = null; $('#edDraft').hidden = true;
+  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y), p = ED.pages[ED.cur];
+  if (w < p.w * 0.02 || h < p.h * 0.01) return;
+  edInsert({type:'box', page: ED.cur, x: Math.round(Math.min(a.x, b.x)), y: Math.round(Math.min(a.y, b.y)), w: Math.round(w), h: Math.round(h)});
+}
+$('#edStage').addEventListener('pointerup', edEnd);
+$('#edStage').addEventListener('pointercancel', () => { ED.drag = null; $('#edDraft').hidden = true; });
+$$('#edMode button').forEach(b => b.addEventListener('click', () => { ED.mode = b.dataset.edmode; edRender(); }));
+$('#edZoomIn').addEventListener('click', () => { ED.zoom = Math.min(4, ED.zoom * 1.4); edRender(); });
+$('#edZoomOut').addEventListener('click', () => { ED.zoom = Math.max(1, ED.zoom / 1.4); edRender(); });
+$('#edFiles').addEventListener('change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) addFiles(f); });
+$('#edRepPrev').addEventListener('click', () => {
+  const at = ED.sel >= 0 ? ED.sel + 1 : ED.seq.length;
+  if (at < 1) { toast('前面還沒有小節'); return; }
+  edInsert({type:'rep', of: at});
+});
+$('#edRepAdd').addEventListener('click', () => {
+  const n = +$('#edRepN').value, at = ED.sel >= 0 ? ED.sel + 1 : ED.seq.length;
+  if (!(n >= 1 && n <= at)) { toast('只能照前面已經有的小節'); return; }
+  edInsert({type:'rep', of: n});
+});
+$('#edDel').addEventListener('click', () => {
+  if (ED.sel < 0) { toast('先點下方的小節編號選取'); return; }
+  const gone = ED.sel + 1;
+  ED.seq.splice(ED.sel, 1);
+  ED.seq = ED.seq.filter(it => !(it.type === 'rep' && it.of === gone));
+  ED.seq.forEach(it => { if (it.type === 'rep' && it.of > gone) it.of -= 1; });
+  ED.sel = Math.min(ED.sel, ED.seq.length - 1);
+  edRender();
+});
+$('#edCancel').addEventListener('click', () => { $('#ed').hidden = true; });
+function cropToBlob(it){
+  const p = ED.pages[it.page], pad = Math.round(p.w * 0.004);
+  const x = Math.max(0, it.x - pad), y = Math.max(0, it.y - pad);
+  const w = Math.min(p.w - x, it.w + pad * 2), h = Math.min(p.h - y, it.h + pad * 2);
+  const scale = Math.min(1, 1400 / w);
+  const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  const g = c.getContext('2d'); g.drawImage(p.img, x, y, w, h, 0, 0, c.width, c.height);
+  // clean the paper: grey to white, ink a little darker
+  const d = g.getImageData(0, 0, c.width, c.height), a = d.data;
+  for (let i = 0; i < a.length; i += 4) {
+    let v = 0.3 * a[i] + 0.59 * a[i+1] + 0.11 * a[i+2];
+    v = v > 175 ? 255 : Math.max(0, (v - 20) * 1.15);
+    a[i] = a[i+1] = a[i+2] = v;
+  }
+  g.putImageData(d, 0, 0);
+  return new Promise(r => c.toBlob(b => r({blob: b, w: c.width, h: c.height}), 'image/png'));
+}
+$('#edSave').addEventListener('click', async () => {
+  const title = $('#edTitle').value.trim(), bpm = Math.round(+$('#edBpm').value);
+  if (!title) { toast('請輸入曲名'); return; }
+  if (!(bpm >= 30 && bpm <= 250)) { toast('速度請填 30～250'); return; }
+  if (!ED.seq.some(it => it.type === 'box')) { toast('至少要框一個小節'); return; }
+  busy('正在儲存…');
+  try {
+    const id = ED.id, tokens = [], dims = {};
+    await idbDelPrefix('images', id + '_'); await idbDelPrefix('pages', id + '_');
+    const srcOf = i => { let it = ED.seq[i], j = i; while (it.type === 'rep') { j = it.of - 1; it = ED.seq[j]; } return j + 1; };
+    for (let i = 0; i < ED.seq.length; i++) {
+      const it = ED.seq[i];
+      if (it.type === 'box') {
+        const c = await cropToBlob(it), key = id + '_' + pad(i + 1);
+        await idbPut('images', key, c.blob); dims[key] = [c.w, c.h];
+        tokens.push('I' + (i + 1));
+      } else tokens.push('R' + srcOf(i));
+    }
+    for (let i = 0; i < ED.pages.length; i++) await idbPut('pages', id + '_p' + i, ED.pages[i].blob);
+    const old = await idbGet('songs', id).catch(() => null);
+    const rec = {id, title, bpm, tokens, dims, seq: ED.seq, pageCount: ED.pages.length, created: (old && old.created) || Date.now()};
+    await idbPut('songs', id, rec);
+    if (saved.songs && saved.songs[id]) saved.songs[id].bpm = bpm;
+    await loadSongIntoData(rec);
+    buildSongButtons();
+    $('#ed').hidden = true; busy();
+    showLib(false); selectSong(id);
+    toast('已儲存「' + title + '」，共 ' + tokens.length + ' 小節');
+  } catch(e) { busy(); toast('儲存失敗：' + e.message); }
+});
+
+$('#libBtn').addEventListener('click', () => showLib($('#lib').hidden));
+$('#libClose').addEventListener('click', () => showLib(false));
+$('#libNew').addEventListener('click', () => openEditor(null));
+$('#libExport').addEventListener('click', exportAll);
+$('#libImport').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
+$('#songSel').addEventListener('change', () => { selectSong($('#songSel').value); $('#songSel').blur(); });
+
+/* boot */
+(async () => {
+  await openDB();
+  await loadLibrary();
+  buildSongButtons();
+  syncToggles();
+  buildSlots();
+  const want = (saved.global || {}).song;
+  selectSong(ORDER.includes(want) ? want : ORDER[0]);
+  loop();
+  if (ORDER.length === 1) showLib(true);
+})();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
